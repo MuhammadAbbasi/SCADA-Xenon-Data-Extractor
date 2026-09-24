@@ -269,7 +269,7 @@ def worker_plot_file(args):
             ax.plot(target["Timestamp"], target["Valore"], label="Target", color="#4F86F7", lw=1.1)
         if not actual.empty:
             ax.plot(actual["Timestamp"], actual["Valore"], label="Actual", color="#FA6256", lw=1.1)
-        ax.set_title(f"TX_{int(ncu)}_{int(tcu)} - NCU {int(ncu)} - TCU {int(tcu)}", fontsize=11)
+        ax.set_title(f"Tracker {int(tcu)} - NCU {int(ncu)} - TCU {int(tcu)}", fontsize=11)
         ax.set_ylabel("Angle (deg)", fontsize=10)
         ax.set_ylim(20, 160)
         ax.grid(True, alpha=0.3)
@@ -348,7 +348,7 @@ def worker_overview_analysis(input_csv, output_dir, date_str, threshold=28.0):
             )
 
         def make_plot(ncus, fname, title):
-            fig, ax = plt.subplots(figsize=(15, 5))
+            fig, ax = plt.subplots(figsize=(16, 5))
             colors = {1: plt.cm.Blues, 2: plt.cm.Greens, 3: plt.cm.Reds}
             for ncu in ncus:
                 df_n = actual_df[actual_df["NCU"] == ncu]
@@ -382,7 +382,7 @@ def worker_overview_analysis(input_csv, output_dir, date_str, threshold=28.0):
             ax.set_ylabel("Angle (deg)", fontsize=10)
             ax.grid(True, alpha=0.3)
             fig.tight_layout()
-            fig.savefig(fname, dpi=600)
+            fig.savefig(fname, dpi=500)
             plt.close(fig)
 
         make_plot(all_ncus, os.path.join(output_dir, f"{base_name}_ALL.png"), f"All Trackers - {date_str}")
@@ -1497,13 +1497,13 @@ class ModernTrackerSuiteApp:
     def __init__(self, root):
         self.root = root
         self.root.title("GET - SCADA Tracker Suite v3.0 Pro")
-        win_w, win_h = 1060, 920
+        win_w, win_h = 1080, 720
         sw = self.root.winfo_screenwidth()
         sh = self.root.winfo_screenheight()
         x = max(0, (sw - win_w) // 2)
         y = max(0, (sh - win_h) // 2)
         self.root.geometry(f"{win_w}x{win_h}+{x}+{y}")
-        self.root.minsize(980, 780)
+        self.root.minsize(1020, 680)
         self.root.configure(fg_color=self.CLR_BG)
 
         self.cpu_cores = min(multiprocessing.cpu_count(), 8)
@@ -1585,22 +1585,22 @@ class ModernTrackerSuiteApp:
         r1 = ctk.CTkFrame(cfg_card, fg_color="transparent")
         r1.pack(fill="x", padx=16, pady=(12, 6))
         ctk.CTkLabel(r1, text="Cartella Progetto:", font=ctk.CTkFont(size=12, weight="bold"),
-                     width=120, anchor="w", text_color=self.CLR_TEXT).pack(side="left")
+                     width=115, anchor="w", text_color=self.CLR_TEXT).pack(side="left")
         e_path = ctk.CTkEntry(r1, textvariable=self.folder_path, height=32, corner_radius=8,
                               fg_color="#0F172A", border_color=self.CLR_CARD_BORDER, font=ctk.CTkFont(size=11))
         e_path.pack(side="left", fill="x", expand=True, padx=(4, 8))
-        ctk.CTkButton(r1, text="Sfoglia...", width=90, height=32, corner_radius=8, fg_color="#334155",
+        ctk.CTkButton(r1, text="Sfoglia...", width=95, height=32, corner_radius=8, fg_color="#334155",
                       hover_color="#475569", command=self.browse).pack(side="left")
 
         # Row 2: Date Selector & Quick Actions
         r2 = ctk.CTkFrame(cfg_card, fg_color="transparent")
         r2.pack(fill="x", padx=16, pady=(0, 12))
         ctk.CTkLabel(r2, text="Data Analisi:", font=ctk.CTkFont(size=12, weight="bold"),
-                     width=120, anchor="w", text_color=self.CLR_TEXT).pack(side="left")
+                     width=115, anchor="w", text_color=self.CLR_TEXT).pack(side="left")
 
         date_box = ctk.CTkFrame(r2, fg_color="#0F172A", corner_radius=8, border_width=1, border_color=self.CLR_CARD_BORDER)
         date_box.pack(side="left", padx=(4, 8))
-        ctk.CTkEntry(date_box, textvariable=self.var_year, width=50, height=30, border_width=0,
+        ctk.CTkEntry(date_box, textvariable=self.var_year, width=48, height=30, border_width=0,
                      fg_color="transparent", justify="center", font=ctk.CTkFont(family="Consolas", size=12)).pack(side="left", padx=2)
         ctk.CTkLabel(date_box, text="-", text_color=self.CLR_TEXT_MUTED).pack(side="left")
         ctk.CTkEntry(date_box, textvariable=self.var_month, width=32, height=30, border_width=0,
@@ -1612,20 +1612,20 @@ class ModernTrackerSuiteApp:
         ctk.CTkButton(r2, text="Calendario", width=85, height=32, corner_radius=8, fg_color="#334155",
                       hover_color="#475569", command=self.open_calendar).pack(side="left", padx=(0, 6))
 
-        ctk.CTkButton(r2, text="Ieri", width=55, height=32, corner_radius=8, fg_color="#1E293B",
+        ctk.CTkButton(r2, text="Ieri", width=50, height=32, corner_radius=8, fg_color="#1E293B",
                       border_width=1, border_color=self.CLR_CARD_BORDER, hover_color="#334155",
                       command=self._set_yesterday).pack(side="left", padx=(0, 6))
 
-        ctk.CTkButton(r2, text="Oggi", width=55, height=32, corner_radius=8, fg_color="#1E293B",
+        ctk.CTkButton(r2, text="Oggi", width=50, height=32, corner_radius=8, fg_color="#1E293B",
                       border_width=1, border_color=self.CLR_CARD_BORDER, hover_color="#334155",
                       command=self._set_today).pack(side="left", padx=(0, 8))
 
-        ctk.CTkButton(r2, text="Aggiorna Stato", width=110, height=32, corner_radius=8, fg_color="#1E293B",
+        ctk.CTkButton(r2, text="Aggiorna Stato", width=105, height=32, corner_radius=8, fg_color="#1E293B",
                       border_width=1, border_color=self.CLR_CARD_BORDER, hover_color="#334155",
                       command=self.check_status).pack(side="left")
 
         # Right Action Buttons
-        ctk.CTkButton(r2, text="Impostazioni", width=100, height=32, corner_radius=8, fg_color="#334155",
+        ctk.CTkButton(r2, text="Impostazioni", width=95, height=32, corner_radius=8, fg_color="#334155",
                       hover_color="#475569", command=self.open_advanced).pack(side="right")
         ctk.CTkButton(r2, text="Grafici Multi-giorno", width=140, height=32, corner_radius=8,
                       fg_color=self.CLR_PRIMARY, hover_color=self.CLR_PRIMARY_HV,
@@ -1646,9 +1646,8 @@ class ModernTrackerSuiteApp:
         self._build_console_tab(tab_log)
 
     def _build_pipeline_tab(self, parent):
-        # We use a standard frame (not scrollable) so everything fits comfortably on-screen
         tab_box = ctk.CTkFrame(parent, fg_color="transparent")
-        tab_box.pack(fill="both", expand=True, padx=8, pady=8)
+        tab_box.pack(fill="both", expand=True, padx=8, pady=6)
 
         # 1. HERO BANNER: ONE CLICK RUN ALL
         hero = ctk.CTkFrame(tab_box, fg_color="#0F172A", corner_radius=12, border_width=1, border_color=self.CLR_PRIMARY)
@@ -1671,20 +1670,20 @@ class ModernTrackerSuiteApp:
         self.btn_quick.pack(side="right")
 
         # 2. Progress Bar
-        self.progress_bar = ctk.CTkProgressBar(tab_box, height=10, corner_radius=5, progress_color=self.CLR_PRIMARY)
+        self.progress_bar = ctk.CTkProgressBar(tab_box, height=8, corner_radius=4, progress_color=self.CLR_PRIMARY)
         self.progress_bar.set(0)
-        self.progress_bar.pack(fill="x", pady=(0, 8))
+        self.progress_bar.pack(fill="x", pady=(0, 6))
 
-        # 3. COMPACT MANUAL STAGES PANEL (Height ~175px total, fits on screen without scroll!)
+        # 3. COMPACT MANUAL STAGES PANEL (Pixel-aligned columns)
         stages_card = ctk.CTkFrame(tab_box, fg_color="#182234", corner_radius=10, border_width=1, border_color="#26354A")
         stages_card.pack(fill="x", pady=4)
 
         # Header
         stg_hdr = ctk.CTkFrame(stages_card, fg_color="transparent")
-        stg_hdr.pack(fill="x", padx=14, pady=(8, 4))
-        ctk.CTkLabel(stg_hdr, text="FASI ESECUTIVE MANUALI (Avanzate / Singole Fasi)",
+        stg_hdr.pack(fill="x", padx=16, pady=(8, 4))
+        ctk.CTkLabel(stg_hdr, text="FASI ESECUTIVE MANUALI",
                      font=ctk.CTkFont(size=11, weight="bold"), text_color=self.CLR_TEXT_MUTED).pack(side="left")
-        ctk.CTkLabel(stg_hdr, text="Per esecuzione manuale selettiva o riesecuzione singola fase",
+        ctk.CTkLabel(stg_hdr, text="Esecuzione selettiva o riesecuzione singola fase",
                      font=ctk.CTkFont(size=10), text_color="#64748B").pack(side="right")
 
         stages = [
@@ -1697,35 +1696,36 @@ class ModernTrackerSuiteApp:
 
         for code, title, sub, cmd in stages:
             row = ctk.CTkFrame(stages_card, fg_color="transparent", height=30)
-            row.pack(fill="x", padx=14, pady=2)
+            row.pack(fill="x", padx=16, pady=2)
 
             left_box = ctk.CTkFrame(row, fg_color="transparent")
             left_box.pack(side="left", fill="y")
+            
+            # Fixed width title for razor-sharp column alignment of subtitles
             ctk.CTkLabel(left_box, text=title, font=ctk.CTkFont(size=11, weight="bold"),
-                         text_color=self.CLR_TEXT).pack(side="left")
-            ctk.CTkLabel(left_box, text=f"  —  {sub}", font=ctk.CTkFont(size=10),
+                         width=215, anchor="w", text_color=self.CLR_TEXT).pack(side="left")
+            ctk.CTkLabel(left_box, text=f"|  {sub}", font=ctk.CTkFont(size=10),
                          text_color=self.CLR_TEXT_MUTED).pack(side="left")
 
             right_box = ctk.CTkFrame(row, fg_color="transparent")
             right_box.pack(side="right", fill="y")
 
             badge = ctk.CTkLabel(right_box, text="DA ESEGUIRE", font=ctk.CTkFont(size=10, weight="bold"),
-                                 text_color=self.CLR_TEXT_MUTED, width=85)
-            badge.pack(side="left", padx=(0, 8))
+                                 text_color=self.CLR_TEXT_MUTED, width=95, anchor="center")
+            badge.pack(side="left", padx=(0, 10))
             self._status_badges[code] = badge
 
-            btn = ctk.CTkButton(right_box, text="Esegui", width=70, height=24, corner_radius=6,
+            btn = ctk.CTkButton(right_box, text="Esegui", width=75, height=25, corner_radius=6,
                                 font=ctk.CTkFont(size=11), fg_color="#334155", hover_color="#475569", command=cmd)
             btn.pack(side="left")
 
-        # Bottom space inside stages_card
         ctk.CTkFrame(stages_card, fg_color="transparent", height=4).pack()
 
-        # 4. REPORT GENERATION CARD (Fits completely on screen!)
+        # 4. REPORT GENERATION CARD
         rep_card = ctk.CTkFrame(tab_box, fg_color="#182234", corner_radius=10, border_width=1, border_color="#26354A")
         rep_card.pack(fill="x", pady=6)
         r_in = ctk.CTkFrame(rep_card, fg_color="transparent")
-        r_in.pack(fill="x", padx=14, pady=10)
+        r_in.pack(fill="x", padx=16, pady=10)
 
         ctk.CTkLabel(r_in, text="REPORTISTICA E DOCUMENTI DI USCITA", font=ctk.CTkFont(size=11, weight="bold"),
                      text_color=self.CLR_TEXT).pack(anchor="w", pady=(0, 8))
