@@ -127,7 +127,6 @@ class ToolTip:
 def worker_extract(args):
     infile, outfile = args
     filename = os.path.basename(infile)
-    # Fast BOM-based encoding detection: UTF-16, UTF-8-sig, or latin1
     detected_enc = "latin1"
     try:
         with open(infile, "rb") as raw_f:
@@ -141,32 +140,71 @@ def worker_extract(args):
     except Exception:
         detected_enc = "latin1"
 
-    count = 0
-    # 16MB stream buffers to eliminate SMB network read/write packet latency
     buf_size = 16 * 1024 * 1024
+    rows = []
     try:
-        with open(infile, "r", encoding=detected_enc, errors="ignore", buffering=buf_size) as in_f, \
-             open(outfile, "w", newline="", encoding="utf-8", buffering=buf_size) as out_f:
-            writer = csv.writer(out_f)
-            writer.writerow(["Tag", "Name", "Value", "Unit", "Type", "Timestamp"])
+        with open(infile, "r", encoding=detected_enc, errors="ignore", buffering=buf_size) as in_f:
             for line in in_f:
                 if "ngolo" in line or "NGOLO" in line:
-                    parts = [p.strip() for p in line.strip().split(";")]
+                    parts = line.strip().split(";")
                     if len(parts) >= 6:
                         name = parts[1].lower()
                         if "angolo target" in name or "angolo attuale" in name:
-                            writer.writerow(parts[:6])
-                            count += 1
-        return {"status": "ok", "worker": "extract", "msg": f"OK:{filename}:{count}", "traceback": ""}
+                            rows.append((parts[0], parts[1], parts[2], parts[5]))
+
+        if not rows:
+            return {"status": "ok", "worker": "extract", "df": pd.DataFrame(), "msg": f"OK:{filename}:0", "traceback": ""}
+
+        df = pd.DataFrame(rows, columns=["Tag", "Name", "Value", "Timestamp"])
+        del rows
+
+        unique_tags = pd.Series(df["Tag"].dropna().unique())
+        extracted = unique_tags.str.extract(r"NCU_(\d+)_TCU_(\d+)\.TC0?(\d+)")
+        ncu_map = dict(zip(unique_tags, pd.to_numeric(extracted[0], errors="coerce").fillna(0).astype(int)))
+        tcu_map = dict(zip(unique_tags, pd.to_numeric(extracted[1], errors="coerce").fillna(0).astype(int)))
+        tc_map = dict(zip(unique_tags, pd.to_numeric(extracted[2], errors="coerce").fillna(0).astype(int)))
+
+        df["NCU"] = df["Tag"].map(ncu_map)
+        df["TCU"] = df["Tag"].map(tcu_map)
+        df["TC"] = df["Tag"].map(tc_map)
+
+        ts_str = df["Timestamp"].astype(str)
+        if len(ts_str) > 0 and ts_str.iloc[0].count("/") == 2:
+            df["Timestamp"] = pd.to_datetime(ts_str.str[:16] + ":00", format="%d/%m/%Y %H:%M:%S", errors="coerce")
+        else:
+            df["Timestamp"] = pd.to_datetime(ts_str.str[:16] + ":00", errors="coerce")
+
+        df["Valore"] = pd.to_numeric(df["Value"].str.replace(",", "."), errors="coerce")
+
+        # Clean & Accurate Data: filter comm noise / packet dropouts (0.0 or outside [25, 155])
+        valid_mask = (df["Valore"] >= 25.0) & (df["Valore"] <= 155.0)
+        df_clean = df[valid_mask].dropna(subset=["Timestamp", "Valore", "NCU", "TCU", "TC"])
+
+        mini = df_clean.groupby(["NCU", "TCU", "TC", "Name", "Timestamp"], as_index=False)["Valore"].mean()
+        mini.rename(columns={"Name": "Parametro"}, inplace=True)
+
+        # Write 1-min downsampled file to 02_DownSampled_Files (only ~2 MB instead of 250 MB)
+        os.makedirs(os.path.dirname(outfile), exist_ok=True)
+        mini.to_csv(outfile, index=False)
+
+        return {"status": "ok", "worker": "extract", "df": mini, "msg": f"OK:{filename}:{len(mini)}", "traceback": ""}
     except Exception as e:
         import traceback as _tb
-        return {"status": "error", "worker": "extract", "msg": f"ERROR:{filename}",
+        return {"status": "error", "worker": "extract", "df": pd.DataFrame(), "msg": f"ERROR:{filename}",
                 "traceback": f"{e}\n{_tb.format_exc()}"}
 
 
 def worker_read_csv(filepath):
     filename = os.path.basename(filepath)
     try:
+        # Check if already 1-min downsampled file
+        first_line = ""
+        with open(filepath, "r", encoding="utf-8", errors="ignore") as f:
+            first_line = f.readline()
+        if "Parametro" in first_line:
+            df = pd.read_csv(filepath, parse_dates=["Timestamp"])
+            return {"status": "ok", "worker": "read_csv", "df": df, "msg": "", "traceback": ""}
+
         df = pd.read_csv(filepath, usecols=["Tag", "Name", "Value", "Timestamp"])
         if df.empty:
             return {"status": "ok", "worker": "read_csv", "df": pd.DataFrame(), "msg": "", "traceback": ""}
@@ -194,9 +232,6 @@ def worker_read_csv(filepath):
 
         df = df.dropna(subset=["Timestamp", "Valore", "NCU", "TCU", "TC"])
 
-        # Clean & Accurate Data: Filter out communication error packets (0.0 or outside physical limits [25, 155])
-        # This prevents partial-minute comms drops from skewing genuine tracker angles,
-        # and full outages from fabricating fake 0.0 deg data points.
         valid_mask = (df["Valore"] >= 25.0) & (df["Valore"] <= 155.0)
         df_valid = df[valid_mask]
 
@@ -210,6 +245,7 @@ def worker_read_csv(filepath):
         import traceback as _tb
         return {"status": "error", "worker": "read_csv", "df": pd.DataFrame(),
                 "msg": f"Error reading {filename}", "traceback": f"{e}\n{_tb.format_exc()}"}
+
 
 def worker_plot_file(args):
     import matplotlib.pyplot as plt
@@ -1826,6 +1862,7 @@ class TrackerSuiteApp:
 
         print(f"  Found {total} file(s) to process.")
         self.root.after(0, lambda: self._show_progress(total))
+        self._cached_step1_dfs = []
         args_list = [(f, os.path.join(out_d, os.path.basename(f))) for f in files]
         completed = 0
         failed = 0
@@ -1839,6 +1876,9 @@ class TrackerSuiteApp:
                     fname = os.path.basename(src)
                     if result.get("status") == "ok":
                         completed += 1
+                        df_mini = result.get("df")
+                        if df_mini is not None and not df_mini.empty:
+                            self._cached_step1_dfs.append(df_mini)
                         print(f"  [{datetime.now().strftime('%H:%M:%S')}] OK  {fname}")
                     else:
                         failed += 1
@@ -1889,14 +1929,20 @@ class TrackerSuiteApp:
         self.root.after(0, lambda: self._show_progress(total))
 
         dfs = []
-        with ProcessPoolExecutor(self.cpu_cores) as ex:
-            for done_count, r in enumerate(ex.map(worker_read_csv, files), 1):
-                self.root.after(0, lambda v=done_count: self._update_progress(v))
-                if isinstance(r, dict) and r.get("status") == "ok" and not r["df"].empty:
-                    dfs.append(r["df"])
-                    print(f"  [{datetime.now().strftime('%H:%M:%S')}] OK ({done_count}/{total})")
-                elif isinstance(r, dict) and r.get("msg"):
-                    print(f"  [{datetime.now().strftime('%H:%M:%S')}] WARN {r['msg']}")
+        cached = getattr(self, "_cached_step1_dfs", None)
+        if cached and len(cached) == total:
+            print(f"  [{datetime.now().strftime('%H:%M:%S')}] Pipelined: Using {len(cached)} in-memory datasets from Step 1 (zero network disk re-read)...")
+            dfs = cached
+            self._cached_step1_dfs = []
+        else:
+            with ProcessPoolExecutor(self.cpu_cores) as ex:
+                for done_count, r in enumerate(ex.map(worker_read_csv, files), 1):
+                    self.root.after(0, lambda v=done_count: self._update_progress(v))
+                    if isinstance(r, dict) and r.get("status") == "ok" and not r["df"].empty:
+                        dfs.append(r["df"])
+                        print(f"  [{datetime.now().strftime('%H:%M:%S')}] OK ({done_count}/{total})")
+                    elif isinstance(r, dict) and r.get("msg"):
+                        print(f"  [{datetime.now().strftime('%H:%M:%S')}] WARN {r['msg']}")
 
         self.root.after(0, self._hide_progress)
 
