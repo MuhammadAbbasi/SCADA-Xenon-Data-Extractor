@@ -274,11 +274,42 @@ def worker_plot_file(args):
         ax.set_ylim(20, 160)
         ax.grid(True, alpha=0.3)
         ax.legend(loc="upper right", fontsize=9)
+        
         if not actual.empty:
-            stats = f"Min: {actual['Valore'].min():.1f}  Max: {actual['Valore'].max():.1f}  Avg: {actual['Valore'].mean():.1f}"
-            ax.text(0.02, 0.02, stats, transform=ax.transAxes, fontsize=9,
+            valid = actual[(actual["Valore"] >= 20.0) & (actual["Valore"] <= 160.0)].sort_values("Timestamp")
+            if not valid.empty:
+                min_row = valid.loc[valid["Valore"].idxmin()]
+                max_row = valid.loc[valid["Valore"].idxmax()]
+                min_val, min_time = min_row["Valore"], min_row["Timestamp"].strftime("%H:%M")
+                max_val, max_time = max_row["Valore"], max_row["Timestamp"].strftime("%H:%M")
+                avg_val = valid["Valore"].mean()
+
+                # Morning baseline stow angle (median of 01:00-05:00)
+                night_morning = valid[(valid["Timestamp"].dt.hour >= 1) & (valid["Timestamp"].dt.hour <= 5)]
+                base_morning = night_morning["Valore"].median() if not night_morning.empty else valid["Valore"].iloc[0]
+
+                # Evening baseline stow angle (median of 21:00-23:00)
+                night_evening = valid[(valid["Timestamp"].dt.hour >= 21) & (valid["Timestamp"].dt.hour <= 23)]
+                base_evening = night_evening["Valore"].median() if not night_evening.empty else valid["Valore"].iloc[-1]
+
+                daytime = valid[(valid["Timestamp"].dt.hour >= 5) & (valid["Timestamp"].dt.hour <= 21)]
+                morning_mov = daytime[(daytime["Timestamp"].dt.hour <= 12) & ((daytime["Valore"] - base_morning).abs() >= 1.0)]
+                start_time = morning_mov["Timestamp"].iloc[0].strftime("%H:%M") if not morning_mov.empty else "--:--"
+
+                evening_mov = daytime[(daytime["Timestamp"].dt.hour >= 16) & ((daytime["Valore"] - base_evening).abs() >= 1.0)]
+                end_time = evening_mov["Timestamp"].iloc[-1].strftime("%H:%M") if not evening_mov.empty else "--:--"
+
+                stats_text = (
+                    f"Start: {start_time} | End: {end_time}\n"
+                    f"Min: {min_val:.1f}\u00b0 ({min_time}) | Max: {max_val:.1f}\u00b0 ({max_time}) | Avg: {avg_val:.1f}\u00b0"
+                )
+            else:
+                stats_text = f"Min: {actual['Valore'].min():.1f}\u00b0 | Max: {actual['Valore'].max():.1f}\u00b0 | Avg: {actual['Valore'].mean():.1f}\u00b0"
+
+            ax.text(0.02, 0.03, stats_text, transform=ax.transAxes, fontsize=9,
                     verticalalignment='bottom',
-                    bbox=dict(boxstyle="round,pad=0.3", facecolor='white', alpha=0.85, edgecolor='#cccccc'))
+                    bbox=dict(boxstyle="round,pad=0.4", facecolor='white', alpha=0.90, edgecolor='#cbd5e1'))
+
         fig.tight_layout()
         fig.savefig(out_path, dpi=300)
         plt.close(fig)
