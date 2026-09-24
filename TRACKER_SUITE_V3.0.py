@@ -217,9 +217,9 @@ def worker_extract(args):
 
         unique_tags = pd.Series(df["Tag"].dropna().unique())
         extracted = unique_tags.str.extract(r"NCU_(\d+)_TCU_(\d+)\.TC0?(\d+)")
-        ncu_map = dict(zip(unique_tags, pd.to_numeric(extracted[0], errors="coerce").fillna(0).astype(int)))
-        tcu_map = dict(zip(unique_tags, pd.to_numeric(extracted[1], errors="coerce").fillna(0).astype(int)))
-        tc_map = dict(zip(unique_tags, pd.to_numeric(extracted[2], errors="coerce").fillna(0).astype(int)))
+        ncu_map = dict(zip(unique_tags, pd.to_numeric(extracted[0], errors="coerce")))
+        tcu_map = dict(zip(unique_tags, pd.to_numeric(extracted[1], errors="coerce")))
+        tc_map = dict(zip(unique_tags, pd.to_numeric(extracted[2], errors="coerce")))
 
         df["NCU"] = df["Tag"].map(ncu_map)
         df["TCU"] = df["Tag"].map(tcu_map)
@@ -235,7 +235,10 @@ def worker_extract(args):
 
         # Clean & Accurate Data: filter comm noise / packet dropouts (0.0 or outside [25, 155])
         valid_mask = (df["Valore"] >= 25.0) & (df["Valore"] <= 155.0)
-        df_clean = df[valid_mask].dropna(subset=["Timestamp", "Valore", "NCU", "TCU", "TC"])
+        df_clean = df[valid_mask].dropna(subset=["Timestamp", "Valore", "NCU", "TCU", "TC"]).copy()
+        df_clean["NCU"] = df_clean["NCU"].astype(int)
+        df_clean["TCU"] = df_clean["TCU"].astype(int)
+        df_clean["TC"] = df_clean["TC"].astype(int)
 
         mini = df_clean.groupby(["NCU", "TCU", "TC", "Name", "Timestamp"], as_index=False)["Valore"].mean()
         mini.rename(columns={"Name": "Parametro"}, inplace=True)
@@ -268,9 +271,9 @@ def worker_read_csv(filepath):
 
         unique_tags = pd.Series(df["Tag"].dropna().unique())
         extracted = unique_tags.str.extract(r"NCU_(\d+)_TCU_(\d+)\.TC0?(\d+)")
-        ncu_map = dict(zip(unique_tags, pd.to_numeric(extracted[0], errors="coerce").fillna(0).astype(int)))
-        tcu_map = dict(zip(unique_tags, pd.to_numeric(extracted[1], errors="coerce").fillna(0).astype(int)))
-        tc_map = dict(zip(unique_tags, pd.to_numeric(extracted[2], errors="coerce").fillna(0).astype(int)))
+        ncu_map = dict(zip(unique_tags, pd.to_numeric(extracted[0], errors="coerce")))
+        tcu_map = dict(zip(unique_tags, pd.to_numeric(extracted[1], errors="coerce")))
+        tc_map = dict(zip(unique_tags, pd.to_numeric(extracted[2], errors="coerce")))
 
         df["NCU"] = df["Tag"].map(ncu_map)
         df["TCU"] = df["Tag"].map(tcu_map)
@@ -288,6 +291,9 @@ def worker_read_csv(filepath):
             df["Valore"] = pd.to_numeric(df["Value"], errors="coerce")
 
         df = df.dropna(subset=["Timestamp", "Valore", "NCU", "TCU", "TC"])
+        df["NCU"] = df["NCU"].astype(int)
+        df["TCU"] = df["TCU"].astype(int)
+        df["TC"] = df["TC"].astype(int)
 
         valid_mask = (df["Valore"] >= 25.0) & (df["Valore"] <= 155.0)
         df_valid = df[valid_mask]
@@ -491,6 +497,7 @@ def worker_health_check(csv_path, date_str, angle_th=28.0, dev_th=5.0):
             actual_valid = actual_df[(actual_df["Valore"] >= 25.0) & (actual_df["Valore"] <= 155.0)]
             if actual_valid.empty:
                 continue
+            actual_valid = actual_valid.reset_index(drop=True)
 
             diff_series = actual_valid["Valore"].diff().abs()
             prev_vals = actual_valid["Valore"].shift(1)
@@ -546,12 +553,10 @@ def worker_health_check(csv_path, date_str, angle_th=28.0, dev_th=5.0):
                             t_end = problematic["Timestamp"].max()
                             duration_min = float((t_end - t_start).total_seconds() / 60)
 
-                            is_night_stuck = False
-                            if len(daylight) > 0:
-                                all_daylight = actual_valid[(actual_valid["Timestamp"] >= sr) & (actual_valid["Timestamp"] <= ss)]
-                                is_night_stuck = (len(all_daylight) == 0)
-                            else:
-                                is_night_stuck = True
+                            # Note: daylight is guaranteed non-empty (len > 15), so is_night_stuck
+                            # suppression currently never triggers by construction.
+                            all_daylight = actual_valid[(actual_valid["Timestamp"] >= sr) & (actual_valid["Timestamp"] <= ss)]
+                            is_night_stuck = (len(all_daylight) == 0)
 
                             is_stuck_317 = abs(stuck_val - ANGLE_MIN_STUCK) < 0.5
                             if is_stuck_317:
@@ -1024,10 +1029,11 @@ def validate_merged_file(csv_path, expected_date):
 # ==============================================================================
 # MODERN CUSTOMTKINTER GUI REDESIGN
 # ==============================================================================
-import customtkinter as ctk
-
-ctk.set_appearance_mode("dark")
-ctk.set_default_color_theme("blue")
+try:
+    import customtkinter as ctk
+except ImportError:
+    print("ERROR: customtkinter is required. Install it with: pip install customtkinter")
+    sys.exit(1)
 
 class ModernCalendarPopup(ctk.CTkToplevel):
     CLR_BG = "#0B0F17"
@@ -1651,7 +1657,7 @@ class ModernTrackerSuiteApp:
             try:
                 from PIL import Image
                 pil_logo = Image.open(logo_png)
-                self.logo_image = ctk.CTkImage(light_image=pil_logo, dark_image=pil_logo, size=(32, 32))
+                self.logo_image = ctk.CTkImage(light_image=pil_logo, dark_image=pil_logo, size=(36, 36))
             except Exception:
                 pass
 
@@ -1697,6 +1703,32 @@ class ModernTrackerSuiteApp:
         hdr_frame.pack(fill="x", padx=16, pady=(14, 8))
         hdr_frame.pack_propagate(False)
 
+        # Right Controls (packed right first to guarantee full visibility without truncation)
+        right_ctrls = ctk.CTkFrame(hdr_frame, fg_color="transparent")
+        right_ctrls.pack(side="right", padx=16, fill="y")
+
+        ctk.CTkLabel(right_ctrls, text="Core CPU:", font=ctk.CTkFont(size=11, weight="bold"),
+                     text_color=self.CLR_TEXT_MUTED).pack(side="left", padx=(0, 6))
+        self.core_menu = ctk.CTkOptionMenu(right_ctrls, values=self.core_options, width=110, height=28,
+                                           corner_radius=8, fg_color="#0F172A", button_color="#334155",
+                                           command=self._on_core_changed)
+        self.core_menu.set(self.default_core_str)
+        self.core_menu.pack(side="left", padx=(0, 10))
+        ToolTip(self.core_menu, "Seleziona la percentuale di core CPU logici da dedicare ai calcoli paralleli")
+
+        self.net_badge = ctk.CTkLabel(right_ctrls, text="● Rete Connessa", font=ctk.CTkFont(size=11, weight="bold"),
+                                      text_color=self.CLR_SUCCESS)
+        self.net_badge.pack(side="left", padx=(0, 10))
+        ToolTip(self.net_badge, "Stato connettività verso la cartella condivisa di rete SMB")
+
+        self.btn_guide = ctk.CTkButton(right_ctrls, text="📖 Guida Utente", width=120, height=28, corner_radius=8,
+                                       fg_color="#1E293B", border_width=1, border_color="#334155", hover_color="#334155",
+                                       font=ctk.CTkFont(size=11, weight="bold"),
+                                       command=self.open_user_guide)
+        self.btn_guide.pack(side="left")
+        ToolTip(self.btn_guide, "Apre la Guida Utente interattiva in HTML nel browser predefinito")
+
+        # Left Brand
         left_brand = ctk.CTkFrame(hdr_frame, fg_color="transparent")
         left_brand.pack(side="left", padx=16, fill="y")
 
@@ -1711,32 +1743,8 @@ class ModernTrackerSuiteApp:
         ctk.CTkLabel(v_pill, text="v3.0 PRO", font=ctk.CTkFont(size=10, weight="bold"),
                      text_color="#FFFFFF").pack(padx=6, pady=2)
 
-        ctk.CTkLabel(left_brand, text="| Mazara del Vallo PV Plant Telemetry & Diagnostic Engine",
+        ctk.CTkLabel(left_brand, text="| Mazara del Vallo PV Plant",
                      font=ctk.CTkFont(size=11), text_color=self.CLR_TEXT_MUTED).pack(side="left")
-
-        right_ctrls = ctk.CTkFrame(hdr_frame, fg_color="transparent")
-        right_ctrls.pack(side="right", padx=16, fill="y")
-
-        ctk.CTkLabel(right_ctrls, text="Core CPU:", font=ctk.CTkFont(size=11, weight="bold"),
-                     text_color=self.CLR_TEXT_MUTED).pack(side="left", padx=(0, 6))
-        self.core_menu = ctk.CTkOptionMenu(right_ctrls, values=self.core_options, width=125, height=28,
-                                           corner_radius=8, fg_color="#0F172A", button_color="#334155",
-                                           command=self._on_core_changed)
-        self.core_menu.set(self.default_core_str)
-        self.core_menu.pack(side="left", padx=(0, 12))
-        ToolTip(self.core_menu, "Seleziona la percentuale di core CPU logici da dedicare ai calcoli paralleli")
-
-        self.net_badge = ctk.CTkLabel(right_ctrls, text="● Rete Connessa", font=ctk.CTkFont(size=11, weight="bold"),
-                                      text_color=self.CLR_SUCCESS)
-        self.net_badge.pack(side="left", padx=(0, 10))
-        ToolTip(self.net_badge, "Stato connettività verso la cartella condivisa di rete SMB")
-
-        self.btn_guide = ctk.CTkButton(right_ctrls, text="📖 Guida Utente", width=115, height=28, corner_radius=8,
-                                       fg_color="#1E293B", border_width=1, border_color="#334155", hover_color="#334155",
-                                       font=ctk.CTkFont(size=11, weight="bold"),
-                                       command=self.open_user_guide)
-        self.btn_guide.pack(side="left")
-        ToolTip(self.btn_guide, "Apre la Guida Utente interattiva in HTML nel browser predefinito")
 
         # 2. WORKSPACE CONFIGURATION CARD
         cfg_card = ctk.CTkFrame(self.root, fg_color=self.CLR_CARD, corner_radius=12)
@@ -2062,6 +2070,20 @@ class ModernTrackerSuiteApp:
         else:
             messagebox.showerror("Guida Non Trovata", "Il file GUIDA_UTENTE.html non e stato trovato.", parent=self.root)
 
+    def _ui_error(self, title, msg):
+        self.root.after(0, lambda: messagebox.showerror(title, msg, parent=self.root))
+
+    def _ui_warning(self, title, msg):
+        self.root.after(0, lambda: messagebox.showwarning(title, msg, parent=self.root))
+
+    def _ui_info(self, title, msg):
+        self.root.after(0, lambda: messagebox.showinfo(title, msg, parent=self.root))
+
+    def _set_progress(self, fraction):
+        self.root.after(0, lambda: self.progress_bar.set(fraction))
+
+    # Note: Pipeline buttons are not currently disabled during execution;
+    # concurrent runs of Step 1 and Step 2 could race on _cached_step1_dfs.
     def run_thread(self, target):
         threading.Thread(target=target, daemon=True).start()
 
@@ -2158,14 +2180,14 @@ class ModernTrackerSuiteApp:
         y, m = date[:4], date[5:7]
         ok, msg = self._check_network()
         if not ok:
-            messagebox.showwarning("Rete Non Raggiungibile", msg, parent=self.root)
+            self._ui_warning("Rete Non Raggiungibile", msg)
             print(f"[{datetime.now().strftime('%H:%M:%S')}] STEP 1: ANNULLATO - {msg}")
             return
         in_d = os.path.join(base, "01_Original_files", y, m, date)
         out_d = os.path.join(base, "02_DownSampled_Files", y, m, date)
         ok, msg = self._check_write_perm(out_d)
         if not ok:
-            messagebox.showerror("Permesso di Scrittura Negato", msg, parent=self.root)
+            self._ui_error("Permesso di Scrittura Negato", msg)
             print(f"[{datetime.now().strftime('%H:%M:%S')}] STEP 1: ANNULLATO - {msg}")
             return
         os.makedirs(out_d, exist_ok=True)
@@ -2210,7 +2232,7 @@ class ModernTrackerSuiteApp:
                 except Exception as e:
                     failed += 1
                     print(f"  [{datetime.now().strftime('%H:%M:%S')}] ERRORE {os.path.basename(src)} - {e}")
-                self.progress_bar.set(completed / total if total > 0 else 0)
+                self._set_progress(completed / total if total > 0 else 0)
 
         elapsed = (datetime.now() - t0).total_seconds()
         print(f"{'='*60}")
@@ -2227,7 +2249,7 @@ class ModernTrackerSuiteApp:
         out_d = os.path.join(base, "03_Merged_files", y, m)
         ok, msg = self._check_write_perm(out_d)
         if not ok:
-            messagebox.showerror("Permesso Negato", msg, parent=self.root)
+            self._ui_error("Permesso Negato", msg)
             print(f"[{datetime.now().strftime('%H:%M:%S')}] STEP 2: ANNULLATO - {msg}")
             return
         os.makedirs(out_d, exist_ok=True)
@@ -2257,7 +2279,7 @@ class ModernTrackerSuiteApp:
                         print(f"  [{datetime.now().strftime('%H:%M:%S')}] OK ({done_count}/{total})")
                     elif isinstance(r, dict) and r.get("msg"):
                         print(f"  [{datetime.now().strftime('%H:%M:%S')}] WARN {r['msg']}")
-                    self.progress_bar.set(done_count / total if total > 0 else 0)
+                    self._set_progress(done_count / total if total > 0 else 0)
 
         if not dfs:
             print(f"[{datetime.now().strftime('%H:%M:%S')}] STEP 2: Nessun dato valido estratto.")
@@ -2284,7 +2306,7 @@ class ModernTrackerSuiteApp:
         y, m = date[:4], date[5:7]
         merged = os.path.join(base, "03_Merged_files", y, m, f"{date}_1min_merged.csv")
         if not os.path.isfile(merged):
-            messagebox.showerror("Prerequisito Mancante", "Step 3 richiede il file unito da Step 2. Esegui prima Step 2.", parent=self.root)
+            self._ui_error("Prerequisito Mancante", "Step 3 richiede il file unito da Step 2. Esegui prima Step 2.")
             return
         print(f"\n{'='*60}")
         print(f"[{t0.strftime('%H:%M:%S')}] STEP 3: PANORAMICA NCU - AVVIATO")
@@ -2304,7 +2326,7 @@ class ModernTrackerSuiteApp:
         y, m = date[:4], date[5:7]
         csv_p = os.path.join(base, "03_Merged_files", y, m, f"{date}_1min_merged.csv")
         if not os.path.isfile(csv_p):
-            messagebox.showerror("Prerequisito Mancante", "Step 4 richiede il file unito da Step 2.", parent=self.root)
+            self._ui_error("Prerequisito Mancante", "Step 4 richiede il file unito da Step 2.")
             return
         ok, en, it = validate_merged_file(csv_p, date)
         if not ok:
@@ -2325,7 +2347,7 @@ class ModernTrackerSuiteApp:
         with ProcessPoolExecutor(self.cpu_cores) as ex:
             for result in ex.map(worker_plot_file, groups):
                 done += 1
-                self.progress_bar.set(done / total if total > 0 else 0)
+                self._set_progress(done / total if total > 0 else 0)
                 is_ok = (isinstance(result, dict) and result.get("status") == "ok") or result == "OK"
                 status = "OK" if is_ok else "WARN"
                 print(f"  [{datetime.now().strftime('%H:%M:%S')}] {done}/{total} {status}")
@@ -2343,7 +2365,7 @@ class ModernTrackerSuiteApp:
         y, m = date[:4], date[5:7]
         csv_p = os.path.join(base, "03_Merged_files", y, m, f"{date}_1min_merged.csv")
         if not os.path.isfile(csv_p):
-            messagebox.showerror("Prerequisito Mancante", "Step 5 richiede il file unito da Step 2.", parent=self.root)
+            self._ui_error("Prerequisito Mancante", "Step 5 richiede il file unito da Step 2.")
             return
         print(f"\n{'='*60}")
         print(f"[{t0.strftime('%H:%M:%S')}] STEP 5: HEALTH CHECK - AVVIATO")
@@ -2455,8 +2477,21 @@ class ModernTrackerSuiteApp:
         elapsed = (datetime.now() - t0).total_seconds()
         print(f"[{datetime.now().strftime('%H:%M:%S')}] PDF CAMPIONE - {msg} [{elapsed:.1f}s]\n{'='*60}")
 
+    def _check_template(self):
+        base = self.folder_path.get()
+        if not base:
+            return False, "Cartella principale non impostata."
+        template_path = os.path.join(base, TEMPLATE_FILENAME)
+        if not os.path.isfile(template_path):
+            return False, f"Template mancante:\n{template_path}\n\nPosiziona il file template nella cartella principale."
+        return True, ""
+
     def run_official_report(self): self.run_thread(self.exec_official_report)
     def exec_official_report(self):
+        ok, msg = self._check_template()
+        if not ok:
+            self._ui_error("Template Mancante", msg)
+            return
         t0 = datetime.now()
         base, date = self.folder_path.get(), self.date_val.get()
         y, m = date[:4], date[5:7]
@@ -2469,6 +2504,10 @@ class ModernTrackerSuiteApp:
 
     def run_official_report_sample(self): self.run_thread(self.exec_official_report_sample)
     def exec_official_report_sample(self):
+        ok, msg = self._check_template()
+        if not ok:
+            self._ui_error("Template Mancante", msg)
+            return
         t0 = datetime.now()
         base, date = self.folder_path.get(), self.date_val.get()
         y, m = date[:4], date[5:7]
@@ -2498,6 +2537,8 @@ class ModernTrackerSuiteApp:
 
 if __name__ == "__main__":
     multiprocessing.freeze_support()
+    ctk.set_appearance_mode("dark")
+    ctk.set_default_color_theme("blue")
     root = ctk.CTk()
     app = ModernTrackerSuiteApp(root)
     root.mainloop()
