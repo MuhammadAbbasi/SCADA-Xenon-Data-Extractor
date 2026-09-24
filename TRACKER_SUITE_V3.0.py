@@ -1506,7 +1506,22 @@ class ModernTrackerSuiteApp:
         self.root.minsize(1020, 680)
         self.root.configure(fg_color=self.CLR_BG)
 
-        self.cpu_cores = min(multiprocessing.cpu_count(), 8)
+        # Dynamically detect logical CPU cores and calculate 4 quartiles (25%, 50%, 75%, 100%)
+        self.total_cores = max(1, multiprocessing.cpu_count())
+        q25 = max(1, round(self.total_cores * 0.25))
+        q50 = max(1, round(self.total_cores * 0.50))
+        q75 = max(1, round(self.total_cores * 0.75))
+        q100 = self.total_cores
+
+        quartile_map = {}
+        for count, label in [(q25, f"{q25} (25%)"), (q50, f"{q50} (50%)"),
+                             (q75, f"{q75} (75%)"), (q100, f"{q100} (100% Max)")]:
+            quartile_map[count] = label
+
+        self.core_options = list(quartile_map.values())
+        self.cpu_cores = q75
+        self.default_core_str = quartile_map[q75]
+
         self.folder_path = tk.StringVar(value=DEFAULT_ROOT)
         self.date_val = tk.StringVar()
         today = datetime.now()
@@ -1567,10 +1582,10 @@ class ModernTrackerSuiteApp:
 
         ctk.CTkLabel(right_ctrls, text="Core CPU:", font=ctk.CTkFont(size=11, weight="bold"),
                      text_color=self.CLR_TEXT_MUTED).pack(side="left", padx=(0, 6))
-        self.core_menu = ctk.CTkOptionMenu(right_ctrls, values=["4", "8", "12", "16"], width=70, height=28,
+        self.core_menu = ctk.CTkOptionMenu(right_ctrls, values=self.core_options, width=125, height=28,
                                            corner_radius=8, fg_color="#0F172A", button_color="#334155",
                                            command=self._on_core_changed)
-        self.core_menu.set(str(self.cpu_cores))
+        self.core_menu.set(self.default_core_str)
         self.core_menu.pack(side="left", padx=(0, 12))
 
         self.net_badge = ctk.CTkLabel(right_ctrls, text="● Rete Connessa", font=ctk.CTkFont(size=11, weight="bold"),
@@ -1821,8 +1836,11 @@ class ModernTrackerSuiteApp:
         self.root.clipboard_append(content)
 
     def _on_core_changed(self, choice):
-        self.cpu_cores = int(choice)
-        print(f"[{datetime.now().strftime('%H:%M:%S')}] Core CPU impostati su: {self.cpu_cores}")
+        try:
+            self.cpu_cores = int(choice.split()[0])
+        except (ValueError, IndexError):
+            self.cpu_cores = self.total_cores
+        print(f"[{datetime.now().strftime('%H:%M:%S')}] Core CPU impostati su: {self.cpu_cores} / {self.total_cores} disponibili")
 
     def _set_today(self):
         t = datetime.now()
