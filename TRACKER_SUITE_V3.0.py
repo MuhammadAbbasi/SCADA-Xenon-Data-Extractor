@@ -1,4 +1,5 @@
 import tkinter as tk
+import webbrowser
 from tkinter import ttk, filedialog, messagebox
 import os, csv, glob, re, shutil, json
 import pandas as pd
@@ -1590,7 +1591,13 @@ class ModernTrackerSuiteApp:
 
         self.net_badge = ctk.CTkLabel(right_ctrls, text="● Rete Connessa", font=ctk.CTkFont(size=11, weight="bold"),
                                       text_color=self.CLR_SUCCESS)
-        self.net_badge.pack(side="left")
+        self.net_badge.pack(side="left", padx=(0, 10))
+
+        self.btn_guide = ctk.CTkButton(right_ctrls, text="📖 Guida Utente", width=115, height=28, corner_radius=8,
+                                       fg_color="#1E293B", border_width=1, border_color="#334155", hover_color="#334155",
+                                       font=ctk.CTkFont(size=11, weight="bold"),
+                                       command=self.open_user_guide)
+        self.btn_guide.pack(side="left")
 
         # 2. WORKSPACE CONFIGURATION CARD
         cfg_card = ctk.CTkFrame(self.root, fg_color=self.CLR_CARD, corner_radius=12)
@@ -1865,6 +1872,20 @@ class ModernTrackerSuiteApp:
 
     def open_multiday(self):
         ModernMultiDayPlotDialog(self.root, self)
+
+    def open_user_guide(self):
+        script_dir = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else ""
+        candidates = [
+            os.path.join(script_dir, "GUIDA_UTENTE.html"),
+            r"//S01/get/2025.01 Mazara 01 A2A/03 - REPORT/Report/09 Testing/07 - Tracker Suite/GUIDA_UTENTE.html",
+            os.path.abspath("GUIDA_UTENTE.html")
+        ]
+        guide_path = next((p for p in candidates if os.path.isfile(p)), None)
+        if guide_path:
+            import webbrowser
+            webbrowser.open(f"file:///{os.path.abspath(guide_path).replace(os.sep, '/')}")
+        else:
+            messagebox.showerror("Guida Non Trovata", "Il file GUIDA_UTENTE.html non e stato trovato.", parent=self.root)
 
     def run_thread(self, target):
         threading.Thread(target=target, daemon=True).start()
