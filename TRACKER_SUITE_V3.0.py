@@ -36,12 +36,8 @@ try:
 except ImportError:
     HAS_ASTRAL = False
 
-from PIL import Image, ImageTk
 import matplotlib
-matplotlib.use("TkAgg")
-from matplotlib.figure import Figure
-import matplotlib.pyplot as plt
-from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+matplotlib.use("Agg")   # all plotting is off-screen, often from background threads
 
 # ==============================================================================
 # CONSTANTS & CONFIGURATION
@@ -71,6 +67,13 @@ ANGLE_MAX = 142.0
 ANGLE_MIN_STUCK = 31.7
 ANGLE_STOW = 88.0
 ANGLE_STOW_MAX = 90.0
+# Tolerances used to tell a legitimate wind-stow move apart from a real "SUDDEN JUMP"
+# mechanical/data fault (see worker_health_check). WIND_STOW_TOL widens the
+# [ANGLE_STOW, ANGLE_STOW_MAX] stow band to allow for a commanded target that isn't
+# exactly 90 deg; WIND_TRACK_TOL is how far actual is allowed to lag its commanded
+# target and still count as "following the command" rather than glitching.
+WIND_STOW_TOL = 5.0
+WIND_TRACK_TOL = 8.0
 
 # ==============================================================================
 # SOLAR POSITION CALCULATION
@@ -290,7 +293,7 @@ def worker_read_csv(filepath):
         else:
             df["Valore"] = pd.to_numeric(df["Value"], errors="coerce")
 
-        df = df.dropna(subset=["Timestamp", "Valore", "NCU", "TCU", "TC"])
+        df = df.dropna(subset=["Timestamp", "Valore", "NCU", "TCU", "TC"]).copy()
         df["NCU"] = df["NCU"].astype(int)
         df["TCU"] = df["TCU"].astype(int)
         df["TC"] = df["TC"].astype(int)
@@ -509,16 +512,22 @@ def worker_health_check(csv_path, date_str, angle_th=28.0, dev_th=5.0):
                     on="Timestamp", direction="nearest", tolerance=pd.Timedelta("2min")
                 )
                 cur_act = aligned_pair["actual"]
-                prev_act = aligned_pair["actual"].shift(1)
                 cur_tgt = aligned_pair["target"]
                 prev_tgt = aligned_pair["target"].shift(1)
-                is_wind = (
-                    ((cur_act - 90).abs() < 2) &
-                    ((prev_act - 90).abs() < 2) &
-                    ((cur_tgt - 90).abs() < 2) &
-                    ((prev_tgt - 90).abs() < 2)
-                ).fillna(False)
-                wind_jumps = is_wind
+
+                # A big actual-angle jump is a legitimate wind-stow move (not a fault) when the
+                # SCADA target commands a stow at either end of the jump AND the actual reading is
+                # actually tracking that commanded target closely - i.e. the tracker did what it was
+                # told, it didn't glitch. (Requiring "both actual and target already sit within
+                # 2 deg of 90 on both sides of the jump" - the old logic - can never coexist with
+                # diff_series > 15: two values both within 2 deg of 90 differ by at most ~4 deg, so
+                # that check could never actually suppress anything. This checks actual-vs-target
+                # deviation instead, which is what actually distinguishes a commanded stow move
+                # from a real fault.)
+                near_stow_cur = (cur_tgt >= ANGLE_STOW - WIND_STOW_TOL) & (cur_tgt <= ANGLE_STOW_MAX + WIND_STOW_TOL)
+                near_stow_prev = (prev_tgt >= ANGLE_STOW - WIND_STOW_TOL) & (prev_tgt <= ANGLE_STOW_MAX + WIND_STOW_TOL)
+                tracking_cmd = (cur_act - cur_tgt).abs() < WIND_TRACK_TOL
+                wind_jumps = (tracking_cmd & (near_stow_cur | near_stow_prev)).fillna(False)
 
             valid_jumps = actual_valid[(diff_series > 15) & (actual_valid["Valore"] > 30) & (prev_vals > 30)]
             real_jumps = valid_jumps[~wind_jumps.reindex(valid_jumps.index, fill_value=False)]
@@ -703,7 +712,7 @@ def worker_generate_random_pdf(csv_path, img_folder, output_pdf, date_str):
         return f"Error: {e}"
 
 
-def worker_generate_multiday_plots(base, start_date, end_date, selected_ncus, output_dir, target_tcu=None):
+def worker_generate_multiday_plots(base, start_date, end_date, selected_ncus, output_dir, target_ncu=None, target_tcu=None):
     import matplotlib.pyplot as plt
     matplotlib.use('Agg')
     os.makedirs(output_dir, exist_ok=True)
@@ -734,27 +743,39 @@ def worker_generate_multiday_plots(base, start_date, end_date, selected_ncus, ou
     saved = []
 
     if target_tcu is not None:
-        tcu_data = combined[(combined["TCU"] == target_tcu) & (combined["TC"].isin([4, 5]))]
+        if target_ncu is not None:
+            tcu_data = combined[(combined["NCU"] == target_ncu) & (combined["TCU"] == target_tcu) & (combined["TC"].isin([4, 5]))]
+            ncu = target_ncu
+        else:
+            tcu_data = combined[(combined["TCU"] == target_tcu) & (combined["TC"].isin([4, 5]))]
+            ncu = int(tcu_data["NCU"].iloc[0]) if not tcu_data.empty else 1
+
         if tcu_data.empty:
-            return f"No data for TCU {target_tcu} in the selected range."
-        ncu = int(tcu_data["NCU"].iloc[0])
+            loc_str = f"NCU {target_ncu} - TCU {target_tcu}" if target_ncu is not None else f"TCU {target_tcu}"
+            return f"No data for {loc_str} in the selected range."
+
         fig, ax = plt.subplots(figsize=(15, 5))
-        for tc_val, lbl, color in [(4, "Target", "blue"), (5, "Actual", "red")]:
+        for tc_val, lbl, color in [(4, "Target", "#4F86F7"), (5, "Actual", "#FA6256")]:
             subset = tcu_data[tcu_data["TC"] == tc_val].sort_values("Timestamp")
             if not subset.empty:
-                ax.plot(subset["Timestamp"], subset["Valore"], lw=1, alpha=0.9, label=lbl, color=color)
-        t_min = tcu_data["Valore"].min()
-        t_max = tcu_data["Valore"].max()
-        t_avg = tcu_data["Valore"].mean()
-        dev = tcu_data["Valore"].std()
-        ax.set_title(f"NCU {ncu} - TCU {target_tcu} - Multi-day ({start_date} to {end_date})")
-        ax.set_ylabel("Angle (deg)")
-        ax.legend(loc="upper right", fontsize=9)
-        ax.grid(True, alpha=0.3)
+                ax.plot(subset["Timestamp"], subset["Valore"], lw=1.2, alpha=0.9, label=lbl, color=color)
+
+        act = tcu_data[tcu_data["TC"] == 5]["Valore"]
+        if act.empty:
+            act = tcu_data["Valore"]   # fallback so the box never errors
+        t_min, t_max, t_avg, dev = act.min(), act.max(), act.mean(), act.std()
+
+        ax.set_title(f"Tracker {target_tcu} - NCU {ncu} - TCU {target_tcu} - Multi-day ({start_date} to {end_date})", fontsize=11, fontweight="normal")
+        ax.set_ylabel("Angle (deg)", fontsize=10)
+        ax.set_ylim(20, 160)
+        ax.legend(loc="upper right", fontsize=9, framealpha=0.9)
+        ax.grid(True, alpha=0.3, linestyle="--")
+
         stats_text = f"Min: {t_min:.1f}\u00b0 | Max: {t_max:.1f}\u00b0 | Avg: {t_avg:.1f}\u00b0 | StdDev: {dev:.1f}\u00b0"
-        ax.text(0.5, 0.02, stats_text, transform=ax.transAxes, fontsize=8,
-                verticalalignment="bottom", horizontalalignment="center",
-                bbox=dict(boxstyle="round,pad=0.3", facecolor="#1E293B", edgecolor="#334155", alpha=0.9))
+        ax.text(0.02, 0.04, stats_text, transform=ax.transAxes, fontsize=8.5,
+                verticalalignment="bottom", horizontalalignment="left",
+                bbox=dict(boxstyle="round,pad=0.4", facecolor="white", edgecolor="#cbd5e1", alpha=0.92))
+
         fig.tight_layout()
         fname = os.path.join(output_dir, f"Multiday_{date_range_str}_NCU{ncu}_TCU{target_tcu}.png")
         fig.savefig(fname, dpi=600, bbox_inches="tight")
@@ -770,9 +791,10 @@ def worker_generate_multiday_plots(base, start_date, end_date, selected_ncus, ou
             for tcu in sorted(ncu_data["TCU"].unique()):
                 t = ncu_data[ncu_data["TCU"] == tcu]
                 ax.plot(t["Timestamp"], t["Valore"], lw=0.5, alpha=0.7)
-            ax.set_title(f"NCU {ncu} - Multi-day Overview ({start_date} to {end_date})")
-            ax.set_ylabel("Angle (deg)")
-            ax.grid(True, alpha=0.3)
+            ax.set_title(f"NCU {ncu} - Multi-day Overview ({start_date} to {end_date})", fontsize=11, fontweight="normal")
+            ax.set_ylabel("Angle (deg)", fontsize=10)
+            ax.set_ylim(20, 160)
+            ax.grid(True, alpha=0.3, linestyle="--")
             fig.tight_layout()
             fname = os.path.join(output_dir, f"Multiday_{date_range_str}_NCU{ncu}.png")
             fig.savefig(fname, dpi=600, bbox_inches="tight")
@@ -788,6 +810,7 @@ def worker_generate_multiday_plots(base, start_date, end_date, selected_ncus, ou
             pass
         return f"Multi-day plots saved ({len(saved)} file(s)):\n{output_dir}"
     return "No plots generated."
+
 
 
 def worker_generate_official_report(base, date_str, template_path, output_path, sample_n=0):
@@ -1266,6 +1289,7 @@ class ModernMultiDayPlotDialog(ctk.CTkToplevel):
         self.transient(parent)
         self.configure(fg_color=self.CLR_BG)
         self.app = app
+        self._running = False
 
         # 1. Header Card
         hdr = ctk.CTkFrame(self, fg_color=self.CLR_CARD, corner_radius=12)
@@ -1361,9 +1385,10 @@ class ModernMultiDayPlotDialog(ctk.CTkToplevel):
         self.tcu_panel = ctk.CTkFrame(self.selection_container, fg_color=self.CLR_CARD, corner_radius=12)
         ctk.CTkLabel(self.tcu_panel, text="SELEZIONA TRACKER TCU", font=ctk.CTkFont(size=11, weight="bold"),
                      text_color=self.CLR_TEXT_MUTED).pack(anchor="w", padx=16, pady=(12, 6))
-        self.tcu_combo = ctk.CTkComboBox(self.tcu_panel, values=[f"TCU {i}" for i in range(1, 371)],
+        tracker_options = self._load_tracker_options()
+        self.tcu_combo = ctk.CTkComboBox(self.tcu_panel, values=tracker_options,
                                          height=32, corner_radius=8, fg_color="#0F172A", border_color="#334155")
-        self.tcu_combo.set("TCU 1")
+        self.tcu_combo.set(tracker_options[0])
         self.tcu_combo.pack(fill="x", padx=16, pady=(0, 14))
 
         # 5. Status & Action Bar (Guaranteed to be BELOW TCU selection)
@@ -1388,6 +1413,24 @@ class ModernMultiDayPlotDialog(ctk.CTkToplevel):
         ToolTip(btn_close_m, "Chiude la finestra di analisi multi-giorno")
 
         self.grab_set()
+
+    def _load_tracker_options(self):
+        try:
+            base = self.app.folder_path.get()
+            date = self.app.date_val.get()
+            y, m = date[:4], date[5:7]
+            path = os.path.join(base, "03_Merged_files", y, m, f"{date}_1min_merged.csv")
+            if os.path.isfile(path):
+                pairs = (pd.read_csv(path, usecols=["NCU", "TCU"])
+                           .drop_duplicates()
+                           .sort_values(["NCU", "TCU"]))
+                opts = [f"NCU {int(n)} - TCU {int(t)}" for n, t in pairs.itertuples(index=False)]
+                if opts:
+                    return opts
+        except Exception:
+            pass
+        return [f"NCU {n} - TCU {t}" for n, mx in [(1, 121), (2, 122), (3, 127)]
+                for t in range(1, mx + 1)]
 
     def _pick_start_date(self):
         cur = self.start_entry.get().strip()
@@ -1430,6 +1473,8 @@ class ModernMultiDayPlotDialog(ctk.CTkToplevel):
             self.tcu_panel.pack(fill="x")
 
     def _start(self):
+        if self._running:
+            return
         start = self.start_entry.get().strip()
         end = self.end_entry.get().strip()
         
@@ -1462,25 +1507,35 @@ class ModernMultiDayPlotDialog(ctk.CTkToplevel):
                 self.status_lbl.configure(text="Seleziona almeno una NCU.", text_color="#EF4444")
                 return
             self.status_lbl.configure(text="Estrazione e concatenazione dati multi-giorno...", text_color=self.CLR_PRIMARY)
-            threading.Thread(target=self._exec, args=(base, start, end, ncus, out_dir, None), daemon=True).start()
+            self._running = True
+            self.run_btn.configure(state="disabled")
+            threading.Thread(target=self._exec, args=(base, start, end, ncus, out_dir, None, None), daemon=True).start()
         else:
-            tcu_str = self.tcu_combo.get().replace("TCU", "").strip()
-            try:
-                tcu_num = int(tcu_str)
-            except ValueError:
-                self.status_lbl.configure(text="Numero TCU non valido.", text_color="#EF4444")
+            sel_text = self.tcu_combo.get().strip()
+            m = re.search(r"NCU\s*(\d+).*?TCU\s*(\d+)", sel_text, re.IGNORECASE)
+            if m:
+                target_ncu = int(m.group(1))
+                target_tcu = int(m.group(2))
+            else:
+                self.status_lbl.configure(text="Formato non valido: usare 'NCU x - TCU y'.", text_color="#EF4444")
                 return
-            self.status_lbl.configure(text=f"Generazione trend multi-giorno TCU {tcu_num}...", text_color=self.CLR_PRIMARY)
-            threading.Thread(target=self._exec, args=(base, start, end, [], out_dir, tcu_num), daemon=True).start()
 
-    def _exec(self, base, start, end, ncus, out_dir, target_tcu):
+            desc = f"NCU {target_ncu} - TCU {target_tcu}" if target_ncu is not None else f"TCU {target_tcu}"
+            self.status_lbl.configure(text=f"Generazione trend multi-giorno {desc}...", text_color=self.CLR_PRIMARY)
+            self._running = True
+            self.run_btn.configure(state="disabled")
+            threading.Thread(target=self._exec, args=(base, start, end, [], out_dir, target_ncu, target_tcu), daemon=True).start()
+
+    def _exec(self, base, start, end, ncus, out_dir, target_ncu=None, target_tcu=None):
         try:
-            msg = worker_generate_multiday_plots(base, start, end, ncus, out_dir, target_tcu=target_tcu)
+            msg = worker_generate_multiday_plots(base, start, end, ncus, out_dir, target_ncu=target_ncu, target_tcu=target_tcu)
             self.after(0, lambda: self._done(msg))
         except Exception as e:
             self.after(0, lambda: self._done(f"Errore: {e}"))
 
     def _done(self, msg):
+        self._running = False
+        self.run_btn.configure(state="normal")
         self.status_lbl.configure(text=msg, text_color="#10B981")
         messagebox.showinfo("Grafici Multi-giorno", msg, parent=self)
 
