@@ -269,7 +269,7 @@ def worker_plot_file(args):
             ax.plot(target["Timestamp"], target["Valore"], label="Target", color="#4F86F7", lw=1.1)
         if not actual.empty:
             ax.plot(actual["Timestamp"], actual["Valore"], label="Actual", color="#FA6256", lw=1.1)
-        ax.set_title(f"TX_{int(ncu)}_{int(tcu)} - NCU {int(ncu)} - TCU {int(tcu)}", fontsize=11, fontweight="bold")
+        ax.set_title(f"TX_{int(ncu)}_{int(tcu)} - NCU {int(ncu)} - TCU {int(tcu)}", fontsize=11)
         ax.set_ylabel("Angle (deg)", fontsize=10)
         ax.set_ylim(20, 160)
         ax.grid(True, alpha=0.3)
@@ -334,20 +334,20 @@ def worker_overview_analysis(input_csv, output_dir, date_str, threshold=28.0):
             # Explicit legend explaining NCU colors (no threshold line on image)
             if len(ncus) > 1:
                 legend_elements = [
-                    Line2D([0], [0], color=plt.cm.Blues(0.75), lw=2.5, label="NCU 1 (Tracker 1-120)"),
-                    Line2D([0], [0], color=plt.cm.Greens(0.75), lw=2.5, label="NCU 2 (Tracker 1-120)"),
-                    Line2D([0], [0], color=plt.cm.Reds(0.75), lw=2.5, label="NCU 3 (Tracker 1-130)")
+                    Line2D([0], [0], color=plt.cm.Blues(0.75), lw=2.5, label="NCU 1"),
+                    Line2D([0], [0], color=plt.cm.Greens(0.75), lw=2.5, label="NCU 2"),
+                    Line2D([0], [0], color=plt.cm.Reds(0.75), lw=2.5, label="NCU 3")
                 ]
                 ax.legend(handles=legend_elements, loc="upper right", fontsize=9, framealpha=0.9, facecolor="#ffffff", edgecolor="#cbd5e1")
             else:
                 ncu_num = ncus[0]
                 cmap = colors.get(ncu_num, plt.cm.Blues)
                 legend_elements = [
-                    Line2D([0], [0], color=cmap(0.75), lw=2.5, label=f"NCU {ncu_num} Tracce TCU")
+                    Line2D([0], [0], color=cmap(0.75), lw=2.5, label=f"NCU {ncu_num}")
                 ]
                 ax.legend(handles=legend_elements, loc="upper right", fontsize=9, framealpha=0.9, facecolor="#ffffff", edgecolor="#cbd5e1")
 
-            ax.set_title(title, fontsize=12, fontweight="bold")
+            ax.set_title(title, fontsize=11)
             ax.set_ylabel("Angle (deg)", fontsize=10)
             ax.grid(True, alpha=0.3)
             fig.tight_layout()
