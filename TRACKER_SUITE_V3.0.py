@@ -861,14 +861,43 @@ def check_missing_hours(base, date_str):
 # CALENDAR POPUP & HELPERS
 # ==============================================================================
 
-class CalendarPopup(tk.Frame):
+
+# ==============================================================================
+# MODERN CUSTOMTKINTER GUI REDESIGN
+# ==============================================================================
+import customtkinter as ctk
+
+ctk.set_appearance_mode("dark")
+ctk.set_default_color_theme("blue")
+
+class ModernCalendarPopup(ctk.CTkToplevel):
     def __init__(self, parent, initial_year, initial_month, initial_day, callback):
-        super().__init__(parent, bg="#1E293B", bd=1, relief="solid", highlightthickness=1, highlightbackground="#334155")
+        super().__init__(parent)
+        self.title("Seleziona Data")
         self.callback = callback
+        w, h = 340, 360
+        try:
+            parent.update_idletasks()
+            px = parent.winfo_rootx() + max(0, (parent.winfo_width() - w) // 2)
+            py = parent.winfo_rooty() + max(0, (parent.winfo_height() - h) // 2)
+        except Exception:
+            px = max(0, (self.winfo_screenwidth() - w) // 2)
+            py = max(0, (self.winfo_screenheight() - h) // 2)
+        self.geometry(f"{w}x{h}+{px}+{py}")
+        self.resizable(False, False)
+        self.transient(parent)
+        self.configure(fg_color="#0F172A")
+
+        hdr = ctk.CTkFrame(self, fg_color="#1E293B", corner_radius=8)
+        hdr.pack(fill="x", padx=12, pady=(12, 8))
+        ctk.CTkLabel(hdr, text="Selettore Data", font=ctk.CTkFont(size=14, weight="bold"), text_color="#F8FAFC").pack(pady=8)
+
+        body = ctk.CTkFrame(self, fg_color="#1E293B", corner_radius=8)
+        body.pack(fill="both", expand=True, padx=12, pady=4)
 
         if HAS_TKCALENDAR:
             cal = TkCalendar(
-                self, selectmode="day",
+                body, selectmode="day",
                 year=initial_year, month=initial_month, day=initial_day,
                 background="#2563EB", foreground="#ffffff",
                 selectbackground="#10B981", selectforeground="#ffffff",
@@ -880,43 +909,35 @@ class CalendarPopup(tk.Frame):
                 font=("Segoe UI", 9), showweeknumbers=False, cursor="hand2"
             )
             cal.pack(padx=8, pady=8)
-            btn_frame = tk.Frame(self, bg="#1E293B")
-            btn_frame.pack(fill="x", padx=8, pady=(0, 8))
-            tk.Button(btn_frame, text="Annulla", bg="#334155", fg="#94A3B8", relief="flat",
-                      font=("Segoe UI", 8), padx=10, pady=3, cursor="hand2", command=self.destroy).pack(side="right", padx=(4, 0))
-            tk.Button(btn_frame, text="Seleziona", bg="#2563EB", fg="white", relief="flat",
-                      font=("Segoe UI", 8, "bold"), padx=10, pady=3, cursor="hand2", command=lambda: self._select(cal)).pack(side="right")
+            btn_box = ctk.CTkFrame(body, fg_color="transparent")
+            btn_box.pack(fill="x", padx=8, pady=(0, 8))
+            ctk.CTkButton(btn_box, text="Annulla", fg_color="#334155", hover_color="#475569", width=80, height=28,
+                          command=self.destroy).pack(side="right", padx=(6, 0))
+            ctk.CTkButton(btn_box, text="Conferma", fg_color="#2563EB", hover_color="#1D4ED8", width=90, height=28,
+                          font=ctk.CTkFont(weight="bold"), command=lambda: self._select(cal)).pack(side="right")
         else:
-            tk.Label(self, text="tkcalendar not installed.\npip install tkcalendar", bg="#1E293B", fg="#F8FAFC", font=("Segoe UI", 8)).pack(padx=14, pady=14)
-            tk.Button(self, text="Close", command=self.destroy, bg="#334155", fg="white", relief="flat").pack(pady=4)
+            ctk.CTkLabel(body, text="tkcalendar non installato.\nInserisci data manualmente.",
+                         text_color="#94A3B8", font=ctk.CTkFont(size=11)).pack(pady=40)
+
+        self.grab_set()
 
     def _select(self, cal):
-        date_str = cal.get_date()
-        for fmt in ["%m/%d/%y", "%d/%m/%Y", "%Y-%m-%d"]:
-            try:
-                dt = datetime.strptime(date_str, fmt)
-                self.callback(dt)
-                self.destroy()
-                return
-            except ValueError:
-                continue
+        self.callback(cal.selection_get())
         self.destroy()
 
 
-class MultiDayPlotDialog(tk.Toplevel):
-    CLR_BG      = "#0B0F17"
-    CLR_CARD    = "#161F30"
-    CLR_BORDER  = "#26354A"
+class ModernMultiDayPlotDialog(ctk.CTkToplevel):
+    CLR_BG = "#0B0F17"
+    CLR_CARD = "#1E293B"
     CLR_PRIMARY = "#2563EB"
-    CLR_PRIMARY_DK = "#1D4ED8"
-    CLR_TEXT    = "#F8FAFC"
-    CLR_TEXT_SEC = "#CBD5E1"
-    CLR_SLATE_700 = "#334155"
+    CLR_PRIMARY_HV = "#1D4ED8"
+    CLR_TEXT = "#F8FAFC"
+    CLR_TEXT_MUTED = "#94A3B8"
 
     def __init__(self, parent, app):
         super().__init__(parent)
         self.title("Analisi Multi-giorno Tracker")
-        w, h = 560, 620
+        w, h = 600, 680
         try:
             parent.update_idletasks()
             px = parent.winfo_rootx() + max(0, (parent.winfo_width() - w) // 2)
@@ -925,342 +946,163 @@ class MultiDayPlotDialog(tk.Toplevel):
             px = max(0, (self.winfo_screenwidth() - w) // 2)
             py = max(0, (self.winfo_screenheight() - h) // 2)
         self.geometry(f"{w}x{h}+{px}+{py}")
-        self.resizable(True, True)
-        self.minsize(560, 600)
+        self.minsize(580, 640)
         self.transient(parent)
-        self.configure(bg=self.CLR_BG)
+        self.configure(fg_color=self.CLR_BG)
         self.app = app
 
-        hdr = tk.Frame(self, bg=self.CLR_CARD, bd=0,
-                         highlightbackground=self.CLR_BORDER, highlightthickness=1)
-        hdr.pack(fill="x", padx=16, pady=(14, 6))
-        hdr_inner = tk.Frame(hdr, bg=self.CLR_CARD)
-        hdr_inner.pack(fill="x", padx=16, pady=14)
-        tk.Label(hdr_inner, text="\U0001F4CA  Analisi Multi-giorno Tracker",
-                  bg=self.CLR_CARD, fg=self.CLR_TEXT,
-                  font=("Segoe UI", 12, "bold")).pack(anchor="w")
-        tk.Label(hdr_inner, text="Genera panoramiche trend su pi\u00f9 date",
-                  bg=self.CLR_CARD, fg=self.CLR_TEXT_SEC,
-                  font=("Segoe UI", 9)).pack(anchor="w", pady=(2, 0))
+        # Header Card
+        hdr = ctk.CTkFrame(self, fg_color=self.CLR_CARD, corner_radius=12)
+        hdr.pack(fill="x", padx=16, pady=(16, 8))
+        ctk.CTkLabel(hdr, text="Analisi Multi-giorno Tracker", font=ctk.CTkFont(size=16, weight="bold"),
+                     text_color=self.CLR_TEXT).pack(anchor="w", padx=16, pady=(12, 2))
+        ctk.CTkLabel(hdr, text="Genera panoramiche e trend multi-date per intero impianto o singoli tracker",
+                     font=ctk.CTkFont(size=12), text_color=self.CLR_TEXT_MUTED).pack(anchor="w", padx=16, pady=(0, 12))
 
-        card = tk.Frame(self, bg=self.CLR_CARD, bd=0,
-                          highlightbackground=self.CLR_BORDER, highlightthickness=1)
-        card.pack(fill="x", padx=16, pady=(6, 10))
-        card_inner = tk.Frame(card, bg=self.CLR_CARD)
-        card_inner.pack(fill="x", padx=16, pady=12)
+        # Date Range Card
+        range_card = ctk.CTkFrame(self, fg_color=self.CLR_CARD, corner_radius=12)
+        range_card.pack(fill="x", padx=16, pady=6)
+        ctk.CTkLabel(range_card, text="INTERVALLO DATE", font=ctk.CTkFont(size=11, weight="bold"),
+                     text_color=self.CLR_TEXT_MUTED).pack(anchor="w", padx=16, pady=(12, 8))
 
-        # Date Range Row - two columns
-        date_row = tk.Frame(card_inner, bg=self.CLR_CARD)
-        date_row.pack(fill="x", pady=(0, 8))
+        dates_row = ctk.CTkFrame(range_card, fg_color="transparent")
+        dates_row.pack(fill="x", padx=16, pady=(0, 12))
 
-        # Start Date column
-        start_col = tk.Frame(date_row, bg=self.CLR_CARD)
-        start_col.pack(side="left", fill="x", expand=True, padx=(0, 4))
-        tk.Label(start_col, text="Data Inizio", bg=self.CLR_CARD,
-                  fg=self.CLR_TEXT_SEC, font=("Segoe UI", 8, "bold")).pack(anchor="w")
-        sd_row = tk.Frame(start_col, bg=self.CLR_CARD)
-        sd_row.pack(fill="x", pady=(2, 0))
-        self.md_start = tk.StringVar(value=app.date_val.get())
-        self._mk_entry(sd_row, self.md_start, width=14)
-        self._mk_btn(sd_row, "\U0001F4C5", self.CLR_SLATE_700, self.CLR_TEXT_SEC,
-                       command=self._pick_start, padx=6, pady=3,
-                       font_args=("Segoe UI", 9)).pack(side="left", padx=(4, 0))
+        # Start Date
+        col1 = ctk.CTkFrame(dates_row, fg_color="transparent")
+        col1.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        ctk.CTkLabel(col1, text="Data Inizio:", font=ctk.CTkFont(size=12), text_color=self.CLR_TEXT).pack(anchor="w", pady=(0, 2))
+        self.start_entry = ctk.CTkEntry(col1, height=32, corner_radius=8, fg_color="#0F172A", border_color="#334155")
+        self.start_entry.insert(0, app.date_val.get())
+        self.start_entry.pack(fill="x")
 
-        # End Date column
-        end_col = tk.Frame(date_row, bg=self.CLR_CARD)
-        end_col.pack(side="left", fill="x", expand=True, padx=(4, 0))
-        tk.Label(end_col, text="Data Fine", bg=self.CLR_CARD,
-                  fg=self.CLR_TEXT_SEC, font=("Segoe UI", 8, "bold")).pack(anchor="w")
-        ed_row = tk.Frame(end_col, bg=self.CLR_CARD)
-        ed_row.pack(fill="x", pady=(2, 0))
-        self.md_end = tk.StringVar(value=app.date_val.get())
-        self._mk_entry(ed_row, self.md_end, width=14)
-        self._mk_btn(ed_row, "\U0001F4C5", self.CLR_SLATE_700, self.CLR_TEXT_SEC,
-                       command=self._pick_end, padx=6, pady=3,
-                       font_args=("Segoe UI", 9)).pack(side="left", padx=(4, 0))
+        # End Date
+        col2 = ctk.CTkFrame(dates_row, fg_color="transparent")
+        col2.pack(side="left", fill="x", expand=True, padx=(8, 0))
+        ctk.CTkLabel(col2, text="Data Fine:", font=ctk.CTkFont(size=12), text_color=self.CLR_TEXT).pack(anchor="w", pady=(0, 2))
+        self.end_entry = ctk.CTkEntry(col2, height=32, corner_radius=8, fg_color="#0F172A", border_color="#334155")
+        self.end_entry.insert(0, app.date_val.get())
+        self.end_entry.pack(fill="x")
 
-        # Scope Mode Selector - segmented pill
-        tk.Label(card_inner, text="Modalit\u00e0 Ambito", bg=self.CLR_CARD,
-                  fg=self.CLR_TEXT_SEC, font=("Segoe UI", 8, "bold")).pack(anchor="w", pady=(4, 4))
-        mode_row = tk.Frame(card_inner, bg=self.CLR_BG, bd=1,
-                             highlightbackground=self.CLR_BORDER, highlightthickness=1)
-        mode_row.pack(fill="x", pady=(0, 8))
-        self._mode_var = tk.StringVar(value="ncu")
-        self._mode_btn_ncu = self._mk_btn(mode_row, "Aggregato NCU", self.CLR_PRIMARY, "white",
-                                           command=lambda: self._set_mode("ncu"), padx=10, pady=4,
-                                           font_args=("Segoe UI", 8, "bold"))
-        self._mode_btn_ncu.pack(side="left", padx=(0, 4))
-        self._mode_btn_tcu = self._mk_btn(mode_row, "Singolo TCU", self.CLR_SLATE_700, self.CLR_TEXT_SEC,
-                                           command=lambda: self._set_mode("tcu"), padx=10, pady=4,
-                                           font_args=("Segoe UI", 8, "bold"))
-        self._mode_btn_tcu.pack(side="left")
+        # Mode Selection Card
+        mode_card = ctk.CTkFrame(self, fg_color=self.CLR_CARD, corner_radius=12)
+        mode_card.pack(fill="x", padx=16, pady=6)
+        ctk.CTkLabel(mode_card, text="MODALITA SELEZIONE", font=ctk.CTkFont(size=11, weight="bold"),
+                     text_color=self.CLR_TEXT_MUTED).pack(anchor="w", padx=16, pady=(12, 6))
 
-        # Conditional Scope Area - dedicated sub-frame
-        self.scope_area = tk.Frame(card_inner, bg=self.CLR_CARD, height=60)
-        self.scope_area.pack(fill="x", pady=(0, 8))
+        self.mode_var = ctk.StringVar(value="ncu")
+        mode_seg = ctk.CTkSegmentedButton(mode_card, values=["Panoramica NCU", "Singolo Tracker TCU"],
+                                          command=self._on_mode_change, height=32, corner_radius=8,
+                                          selected_color=self.CLR_PRIMARY, selected_hover_color=self.CLR_PRIMARY_HV)
+        mode_seg.set("Panoramica NCU")
+        mode_seg.pack(fill="x", padx=16, pady=(0, 12))
 
-        # NCU toggle (visible in NCU mode)
-        self.ncu_scope_row = tk.Frame(self.scope_area, bg=self.CLR_BG, bd=1,
-                                       highlightbackground=self.CLR_BORDER, highlightthickness=1)
-        self.ncu_scope_row.pack(fill="x", pady=(4, 0))
-        tk.Label(self.ncu_scope_row, text="Seleziona NCU", bg=self.CLR_BG,
-                  fg=self.CLR_TEXT_SEC, font=("Segoe UI", 8, "bold")).pack(anchor="w", padx=10, pady=(4, 2))
-        self._ncu_vars = {"ALL": tk.BooleanVar(value=True),
-                          "NCU1": tk.BooleanVar(value=False),
-                          "NCU2": tk.BooleanVar(value=False),
-                          "NCU3": tk.BooleanVar(value=False)}
-        self._ncu_btns = {}
-        for i, (lbl, key) in enumerate([("Tutte le NCU", "ALL"), ("NCU 1", "NCU1"), ("NCU 2", "NCU2"), ("NCU 3", "NCU3")]):
-            f = tk.Frame(self.ncu_scope_row, bg=self.CLR_BG)
-            f.pack(side="left", fill="x", expand=True)
-            btn = tk.Button(f, text=lbl, bg=self.CLR_PRIMARY if key == "ALL" else self.CLR_BG,
-                               fg="white" if key == "ALL" else self.CLR_TEXT_SEC, relief="flat", bd=0, padx=8, pady=4,
-                               font=("Segoe UI", 8, "bold"), cursor="hand2",
-                               activebackground=self.CLR_SLATE_700, activeforeground=self.CLR_TEXT,
-                               highlightthickness=0, overrelief="flat")
-            btn.pack(fill="x", padx=(1, 0) if i > 0 else (0, 0))
-            btn.bind("<Enter>", lambda e, b=btn: b.configure(bg=self.CLR_SLATE_700))
-            btn.bind("<Leave>", lambda e, b=btn, k=key: self._ncu_leave(b, k))
-            btn.bind("<Button-1>", lambda e, k=key: self._toggle_ncu(k))
-            self._ncu_btns[key] = btn
-        self._ncu_refresh()
+        # NCU Selector Panel
+        self.ncu_panel = ctk.CTkFrame(self, fg_color=self.CLR_CARD, corner_radius=12)
+        self.ncu_panel.pack(fill="x", padx=16, pady=6)
+        ctk.CTkLabel(self.ncu_panel, text="SELEZIONA NCU", font=ctk.CTkFont(size=11, weight="bold"),
+                     text_color=self.CLR_TEXT_MUTED).pack(anchor="w", padx=16, pady=(12, 6))
 
-        # TCU dropdown (visible in TCU mode, hidden initially)
-        self.tcu_scope_row = tk.Frame(self.scope_area, bg=self.CLR_CARD)
-        tk.Label(self.tcu_scope_row, text="Seleziona Tracker TCU", bg=self.CLR_CARD,
-                  fg=self.CLR_TEXT_SEC, font=("Segoe UI", 8, "bold")).pack(anchor="w", padx=10, pady=(4, 2))
-        self.tcu_combo = ttk.Combobox(self.tcu_scope_row, state="readonly", font=("Segoe UI", 9))
-        self.tcu_combo.pack(fill="x", padx=10, pady=(2, 6))
-        self._style_tcu_combo()
-        self._tcu_all = [f"TCU {i}" for i in range(1, 371)]
-        self.tcu_combo.configure(values=self._tcu_all)
+        ncu_btns_frame = ctk.CTkFrame(self.ncu_panel, fg_color="transparent")
+        ncu_btns_frame.pack(fill="x", padx=16, pady=(0, 14))
+        self._ncu_vars = {
+            "ALL": ctk.BooleanVar(value=True),
+            "NCU1": ctk.BooleanVar(value=False),
+            "NCU2": ctk.BooleanVar(value=False),
+            "NCU3": ctk.BooleanVar(value=False)
+        }
+        for k in ["ALL", "NCU1", "NCU2", "NCU3"]:
+            lbl = "Tutte (ALL)" if k == "ALL" else k
+            cb = ctk.CTkCheckBox(ncu_btns_frame, text=lbl, variable=self._ncu_vars[k],
+                                 checkbox_height=20, checkbox_width=20, corner_radius=6,
+                                 fg_color=self.CLR_PRIMARY, hover_color=self.CLR_PRIMARY_HV)
+            cb.pack(side="left", padx=10)
+
+        # TCU Selector Panel (initially hidden)
+        self.tcu_panel = ctk.CTkFrame(self, fg_color=self.CLR_CARD, corner_radius=12)
+        ctk.CTkLabel(self.tcu_panel, text="SELEZIONA TRACKER TCU", font=ctk.CTkFont(size=11, weight="bold"),
+                     text_color=self.CLR_TEXT_MUTED).pack(anchor="w", padx=16, pady=(12, 6))
+        self.tcu_combo = ctk.CTkComboBox(self.tcu_panel, values=[f"TCU {i}" for i in range(1, 371)],
+                                         height=32, corner_radius=8, fg_color="#0F172A", border_color="#334155")
         self.tcu_combo.set("TCU 1")
-        self.tcu_combo.bind("<<ComboboxSelected>>", self._on_tcu_select)
-        self.tcu_scope_row.pack_forget()
+        self.tcu_combo.pack(fill="x", padx=16, pady=(0, 14))
 
-        # Status Area
-        self.status_lbl = tk.Label(card_inner, text="", bg=self.CLR_CARD,
-                                     fg=self.CLR_TEXT_SEC, font=("Segoe UI", 8))
-        self.status_lbl.pack(anchor="w", pady=(4, 8))
+        # Status & Action Bar
+        action_card = ctk.CTkFrame(self, fg_color=self.CLR_CARD, corner_radius=12)
+        action_card.pack(fill="x", padx=16, pady=(6, 16))
 
-        # Bottom Action Bar
-        btn_bar = tk.Frame(card_inner, bg=self.CLR_CARD)
-        btn_bar.pack(fill="x", pady=(8, 16))
-        self._mk_btn(btn_bar, "Genera Grafici Multi-giorno", self.CLR_PRIMARY, "white",
-                        command=self._run, padx=16, pady=6,
-                        font_args=("Segoe UI", 9, "bold")).pack(side="left")
-        self._mk_btn(btn_bar, "Annulla", self.CLR_SLATE_700, self.CLR_TEXT_SEC,
-                        command=self.destroy, padx=16, pady=6,
-                        font_args=("Segoe UI", 9, "bold")).pack(side="right")
+        self.status_lbl = ctk.CTkLabel(action_card, text="Pronto.", font=ctk.CTkFont(size=12), text_color=self.CLR_TEXT_MUTED)
+        self.status_lbl.pack(anchor="w", padx=16, pady=(12, 6))
+
+        btn_row = ctk.CTkFrame(action_card, fg_color="transparent")
+        btn_row.pack(fill="x", padx=16, pady=(0, 14))
+
+        self.run_btn = ctk.CTkButton(btn_row, text="Avvia Generazione Trend", height=38, corner_radius=8,
+                                     font=ctk.CTkFont(size=13, weight="bold"), fg_color=self.CLR_PRIMARY,
+                                     hover_color=self.CLR_PRIMARY_HV, command=self._start)
+        self.run_btn.pack(side="left", fill="x", expand=True, padx=(0, 6))
+
+        ctk.CTkButton(btn_row, text="Chiudi", height=38, corner_radius=8, fg_color="#334155",
+                      hover_color="#475569", width=90, command=self.destroy).pack(side="left")
 
         self.grab_set()
-        self.focus_set()
 
-    def _mk_entry(self, parent, textvar, width=16):
-        e = tk.Entry(parent, textvariable=textvar, width=width,
-                       bg="#0B0F17", fg=self.CLR_TEXT, insertbackground="white",
-                       relief="flat", highlightbackground=self.CLR_BORDER,
-                       highlightthickness=1, font=("Segoe UI", 9))
-        e.pack(side="left", ipady=4)
-        return e
-
-    def _mk_btn(self, parent, text, bg, fg, command=None, padx=12, pady=5, font_args=None):
-        b = tk.Button(parent, text=text, bg=bg, fg=fg, relief="flat", bd=0,
-                        padx=padx, pady=pady, cursor="hand2",
-                        highlightthickness=0, overrelief="flat",
-                        font=font_args or ("Segoe UI", 9, "bold"), command=command)
-        bg_o, fg_o = bg, fg
-        def on_enter(e): b.configure(bg=self._lighten(bg_o))
-        def on_leave(e): b.configure(bg=bg_o, fg=fg_o)
-        b.bind("<Enter>", on_enter)
-        b.bind("<Leave>", on_leave)
-        return b
-
-    @staticmethod
-    def _lighten(hex_color, factor=1.25):
-        hex_color = hex_color.lstrip("#")
-        r, g, b = int(hex_color[0:2], 16), int(hex_color[2:4], 16), int(hex_color[4:6], 16)
-        r = min(255, int(r * factor))
-        g = min(255, int(g * factor))
-        b = min(255, int(b * factor))
-        return f"#{r:02x}{g:02x}{b:02x}"
-
-
-    def _style_tcu_combo(self):
-        try:
-            style = ttk.Style(self)
-            style.configure("Dark.TCombobox",
-                            fieldbackground="#0B0F17",
-                            background="#0B0F17",
-                            foreground="#F8FAFC",
-                            arrowcolor="#F8FAFC",
-                            bordercolor="#26354A",
-                            lightcolor="#26354A",
-                            darkcolor="#26354A")
-            style.map("Dark.TCombobox",
-                      fieldbackground=[("readonly", "#0B0F17")],
-                      foreground=[("readonly", "#F8FAFC")],
-                      background=[("readonly", "#0B0F17")],
-                      arrowcolor=[("readonly", "#F8FAFC")])
-            self.tcu_combo.configure(style="Dark.TCombobox")
-        except Exception:
-            pass
-        try:
-            self.tk.call("option", "add", "*TCombobox*Listbox.background", "#1E293B")
-            self.tk.call("option", "add", "*TCombobox*Listbox.foreground", "#F8FAFC")
-            self.tk.call("option", "add", "*TCombobox*Listbox.selectBackground", "#2563EB")
-            self.tk.call("option", "add", "*TCombobox*Listbox.selectForeground", "#F8FAFC")
-        except Exception:
-            pass
-
-    def _ncu_leave(self, btn, key):
-        var = self._ncu_vars.get(key)
-        if var and var.get():
-            btn.configure(bg=self.CLR_PRIMARY, fg="white")
+    def _on_mode_change(self, choice):
+        if choice == "Panoramica NCU":
+            self.mode_var.set("ncu")
+            self.tcu_panel.pack_forget()
+            self.ncu_panel.pack(fill="x", padx=16, pady=6)
         else:
-            btn.configure(bg=self.CLR_BG, fg=self.CLR_TEXT_SEC)
+            self.mode_var.set("tcu")
+            self.ncu_panel.pack_forget()
+            self.tcu_panel.pack(fill="x", padx=16, pady=6)
 
-    def _ncu_refresh(self):
-        for k, btn in self._ncu_btns.items():
-            var = self._ncu_vars.get(k)
-            if var and var.get():
-                btn.configure(bg=self.CLR_PRIMARY, fg="white")
-            else:
-                btn.configure(bg=self.CLR_BG, fg=self.CLR_TEXT_SEC)
-
-    def _toggle_ncu(self, key):
-        for k in self._ncu_vars:
-            self._ncu_vars[k].set(k == key)
-        self._ncu_refresh()
-
-    def _set_mode(self, mode):
-        self._mode_var.set(mode)
-        if mode == "ncu":
-            self.ncu_scope_row.pack(fill="x", pady=(4, 0))
-            self.tcu_scope_row.pack_forget()
-            self._paint_mode_buttons("ncu")
-        else:
-            self.ncu_scope_row.pack_forget()
-            self.tcu_scope_row.pack(fill="x", pady=(4, 0))
-            self._style_tcu_combo()
-            self.tcu_combo.configure(state="readonly", values=self._tcu_all)
-            self.tcu_combo.set("TCU 1")
-            self._paint_mode_buttons("tcu")
-        self.status_lbl.configure(text="")
-
-    def _paint_mode_buttons(self, active):
-        ncu_bg, ncu_fg = (self.CLR_PRIMARY, "white") if active == "ncu" else (self.CLR_SLATE_700, self.CLR_TEXT_SEC)
-        tcu_bg, tcu_fg = (self.CLR_PRIMARY, "white") if active == "tcu" else (self.CLR_SLATE_700, self.CLR_TEXT_SEC)
-        self._mode_btn_ncu.configure(bg=ncu_bg, fg=ncu_fg)
-        self._mode_btn_tcu.configure(bg=tcu_bg, fg=tcu_fg)
-        for btn, base_bg, base_fg in ((self._mode_btn_ncu, ncu_bg, ncu_fg),
-                                      (self._mode_btn_tcu, tcu_bg, tcu_fg)):
-            btn.unbind("<Enter>")
-            btn.unbind("<Leave>")
-            btn.bind("<Enter>", lambda e, b=btn: b.configure(bg=self._lighten(b._mode_base_bg)))
-            btn.bind("<Leave>", lambda e, b=btn: b.configure(bg=b._mode_base_bg, fg=b._mode_base_fg))
-            btn._mode_base_bg = base_bg
-            btn._mode_base_fg = base_fg
-
-    def _on_tcu_select(self, event=None):
-        val = self.tcu_combo.get()
-        if val:
-            try:
-                tcu_num = int(val.replace("TCU ", ""))
-                self.status_lbl.configure(text=f"Selezionato: TCU {tcu_num} (NCU {(tcu_num - 1) // 123 + 1})",
-                                              fg=self.CLR_PRIMARY)
-            except ValueError:
-                pass
-
-    def _pick_start(self):
-        self._pick_date(self.md_start)
-
-    def _pick_end(self):
-        self._pick_date(self.md_end)
-
-    def _pick_date(self, var):
-        try:
-            y, m, d = int(self.app.var_year.get()), int(self.app.var_month.get()), int(self.app.var_day.get())
-        except Exception:
-            y, m, d = datetime.now().year, datetime.now().month, datetime.now().day
-        cal = CalendarPopup(self, y, m, d, lambda dt: var.set(f"{dt.year}-{dt.month:02d}-{dt.day:02d}"))
-        cal.place(relx=0.5, rely=0.5, anchor="center")
-        cal.lift()
-        cal.focus_set()
-
-    def _run(self):
-        mode = self._mode_var.get()
-        start = self.md_start.get().strip()
-        end = self.md_end.get().strip()
-        if not start or not end:
-            self.status_lbl.configure(text="Seleziona data inizio e fine.", fg="#EF4444")
-            return
-        try:
-            sd = datetime.strptime(start, "%Y-%m-%d")
-            ed = datetime.strptime(end, "%Y-%m-%d")
-        except ValueError:
-            self.status_lbl.configure(text="Formato data non valido. Usa AAAA-MM-GG.", fg="#EF4444")
-            return
-        if sd > ed:
-            self.status_lbl.configure(text="Intervallo non valido: l'inizio deve precedere la fine.", fg="#EF4444")
-            messagebox.showwarning("Intervallo Non Valido", "La data di inizio deve precedere la data di fine.", parent=self)
-            return
+    def _start(self):
+        start = self.start_entry.get().strip()
+        end = self.end_entry.get().strip()
         base = self.app.folder_path.get()
         out_dir = os.path.join(base, "04_Tracker_plots_angles", "multiday", f"{start}_to_{end}")
-        if mode == "ncu":
-            selected = [k for k, btn in self._ncu_btns.items()
-                        if btn.cget("bg") == self.CLR_PRIMARY]
-            if not selected:
-                self.status_lbl.configure(text="Seleziona almeno una NCU.", fg="#EF4444")
-                return
-            if "ALL" in selected:
+
+        if self.mode_var.get() == "ncu":
+            ncus = []
+            if self._ncu_vars["ALL"].get():
                 ncus = [1, 2, 3]
             else:
-                _map = {"NCU1": 1, "NCU2": 2, "NCU3": 3}
-                ncus = sorted(_map[k] for k in selected if k in _map)
-                if not ncus:
-                    self.status_lbl.configure(text="Seleziona almeno una NCU.", fg="#EF4444")
-                    return
-            self.status_lbl.configure(text="Estrazione e concatenazione dei dati giornalieri...", fg=self.CLR_PRIMARY)
-            self.update_idletasks()
-            threading.Thread(
-                target=self._exec, args=(base, start, end, ncus, out_dir, None),
-                daemon=True
-            ).start()
+                if self._ncu_vars["NCU1"].get(): ncus.append(1)
+                if self._ncu_vars["NCU2"].get(): ncus.append(2)
+                if self._ncu_vars["NCU3"].get(): ncus.append(3)
+            if not ncus:
+                self.status_lbl.configure(text="Seleziona almeno una NCU.", text_color="#EF4444")
+                return
+            self.status_lbl.configure(text="Estrazione e concatenazione dati multi-giorno...", text_color=self.CLR_PRIMARY)
+            threading.Thread(target=self._exec, args=(base, start, end, ncus, out_dir, None), daemon=True).start()
         else:
-            tcu_val = self.tcu_combo.get().strip()
-            if not tcu_val:
-                self.status_lbl.configure(text="Seleziona un tracker TCU.", fg="#EF4444")
-                return
+            tcu_str = self.tcu_combo.get().replace("TCU", "").strip()
             try:
-                tcu_num = int(tcu_val.replace("TCU ", ""))
+                tcu_num = int(tcu_str)
             except ValueError:
-                self.status_lbl.configure(text="Selezione TCU non valida.", fg="#EF4444")
+                self.status_lbl.configure(text="Numero TCU non valido.", text_color="#EF4444")
                 return
-            self.status_lbl.configure(text=f"Generazione analisi multi-giorno TCU {tcu_num}...", fg=self.CLR_PRIMARY)
-            self.update_idletasks()
-            threading.Thread(
-                target=self._exec, args=(base, start, end, [], out_dir, tcu_num),
-                daemon=True
-            ).start()
+            self.status_lbl.configure(text=f"Generazione trend multi-giorno TCU {tcu_num}...", text_color=self.CLR_PRIMARY)
+            threading.Thread(target=self._exec, args=(base, start, end, [], out_dir, tcu_num), daemon=True).start()
 
     def _exec(self, base, start, end, ncus, out_dir, target_tcu):
         try:
             msg = worker_generate_multiday_plots(base, start, end, ncus, out_dir, target_tcu=target_tcu)
             self.after(0, lambda: self._done(msg))
         except Exception as e:
-            self.after(0, lambda: self._done(f"Error: {e}"))
+            self.after(0, lambda: self._done(f"Errore: {e}"))
 
     def _done(self, msg):
-        self.status_lbl.configure(text=msg, fg="#10B981")
-        self.after(0, lambda: messagebox.showinfo("Grafici Multi-giorno", msg, parent=self))
+        self.status_lbl.configure(text=msg, text_color="#10B981")
+        messagebox.showinfo("Grafici Multi-giorno", msg, parent=self)
 
 
-class AdvancedSettingsDialog(tk.Toplevel):
+class ModernAdvancedSettingsDialog(ctk.CTkToplevel):
     def __init__(self, parent, app):
         super().__init__(parent)
         self.title("Impostazioni Avanzate")
-        w, h = 500, 380
+        w, h = 540, 420
         try:
             parent.update_idletasks()
             px = parent.winfo_rootx() + max(0, (parent.winfo_width() - w) // 2)
@@ -1270,65 +1112,77 @@ class AdvancedSettingsDialog(tk.Toplevel):
             py = max(0, (self.winfo_screenheight() - h) // 2)
         self.geometry(f"{w}x{h}+{px}+{py}")
         self.resizable(False, False)
-        self.minsize(500, 380)
         self.transient(parent)
-        self.configure(bg="#0B0F17")
+        self.configure(fg_color="#0B0F17")
         self.app = app
 
-        nb = ttk.Notebook(self)
-        nb.pack(fill="both", expand=True, padx=12, pady=12)
+        tabview = ctk.CTkTabview(self, corner_radius=12, fg_color="#1E293B",
+                                 segmented_button_selected_color="#2563EB",
+                                 segmented_button_selected_hover_color="#1D4ED8")
+        tabview.pack(fill="both", expand=True, padx=16, pady=(16, 8))
 
-        tab_hc = ttk.Frame(nb)
-        nb.add(tab_hc, text="Diagnostica")
-        ttk.Label(tab_hc, text="Soglia angolo min (deg):").grid(row=0, column=0, sticky="w", padx=12, pady=8)
-        self.angle_th = tk.StringVar(value=str(app.angle_threshold))
-        ttk.Entry(tab_hc, textvariable=self.angle_th, width=8).grid(row=0, column=1, padx=6)
-        ttk.Label(tab_hc, text="Soglia deviazione (deg):").grid(row=1, column=0, sticky="w", padx=12, pady=8)
-        self.dev_th = tk.StringVar(value=str(app.dev_threshold))
-        ttk.Entry(tab_hc, textvariable=self.dev_th, width=8).grid(row=1, column=1, padx=6)
+        # Tab 1: Diagnostica
+        tab_diag = tabview.add("Soglie Diagnostica")
+        ctk.CTkLabel(tab_diag, text="PARAMETRI SOGLIE DIAGNOSTICA", font=ctk.CTkFont(size=11, weight="bold"),
+                     text_color="#94A3B8").pack(anchor="w", padx=12, pady=(12, 8))
 
-        tab_hr = ttk.Frame(nb)
-        nb.add(tab_hr, text="Verifica Oraria")
-        tk.Button(tab_hr, text="Esegui Verifica Ore Mancanti", bg="#334155", fg="white", relief="flat",
-                  command=self._run_hour_check, padx=12, pady=5).pack(pady=10)
-        self.hr_result = tk.Text(tab_hr, height=7, bg="#1E293B", fg="#F8FAFC", state="disabled", wrap="word", relief="flat")
-        self.hr_result.pack(fill="both", expand=True, padx=10, pady=5)
+        row1 = ctk.CTkFrame(tab_diag, fg_color="transparent")
+        row1.pack(fill="x", padx=12, pady=6)
+        ctk.CTkLabel(row1, text="Soglia Angolo Minimo (deg):", font=ctk.CTkFont(size=12), width=220, anchor="w").pack(side="left")
+        self.angle_entry = ctk.CTkEntry(row1, width=100, height=32, corner_radius=8, fg_color="#0F172A", border_color="#334155")
+        self.angle_entry.insert(0, str(app.angle_threshold))
+        self.angle_entry.pack(side="left")
 
-        btn_bar = tk.Frame(self, bg="#0B0F17")
-        btn_bar.pack(fill="x", padx=12, pady=(0, 10))
-        tk.Button(btn_bar, text="Salva e Chiudi", bg="#2563EB", fg="white", relief="flat", padx=12, pady=5, command=self._apply).pack(side="right", padx=4)
-        tk.Button(btn_bar, text="Annulla", bg="#334155", fg="#94A3B8", relief="flat", padx=12, pady=5, command=self.destroy).pack(side="right")
+        row2 = ctk.CTkFrame(tab_diag, fg_color="transparent")
+        row2.pack(fill="x", padx=12, pady=6)
+        ctk.CTkLabel(row2, text="Soglia Deviazione Target/Actual (deg):", font=ctk.CTkFont(size=12), width=220, anchor="w").pack(side="left")
+        self.dev_entry = ctk.CTkEntry(row2, width=100, height=32, corner_radius=8, fg_color="#0F172A", border_color="#334155")
+        self.dev_entry.insert(0, str(app.dev_threshold))
+        self.dev_entry.pack(side="left")
+
+        # Tab 2: Verifica Oraria
+        tab_hr = tabview.add("Verifica Ore")
+        ctk.CTkLabel(tab_hr, text="CONTROLLO ORE MANCANTI", font=ctk.CTkFont(size=11, weight="bold"),
+                     text_color="#94A3B8").pack(anchor="w", padx=12, pady=(12, 6))
+        ctk.CTkButton(tab_hr, text="Esegui Verifica File Orari", fg_color="#334155", hover_color="#475569",
+                      height=32, corner_radius=8, command=self._run_hour_check).pack(anchor="w", padx=12, pady=4)
+        self.hr_text = ctk.CTkTextbox(tab_hr, height=120, corner_radius=8, fg_color="#0F172A", border_color="#334155",
+                                     font=ctk.CTkFont(family="Consolas", size=11))
+        self.hr_text.pack(fill="both", expand=True, padx=12, pady=8)
+
+        # Action Buttons
+        btn_bar = ctk.CTkFrame(self, fg_color="transparent")
+        btn_bar.pack(fill="x", padx=16, pady=(0, 16))
+        ctk.CTkButton(btn_bar, text="Salva e Applica", fg_color="#2563EB", hover_color="#1D4ED8",
+                      font=ctk.CTkFont(weight="bold"), height=36, corner_radius=8, command=self._save).pack(side="right", padx=(6, 0))
+        ctk.CTkButton(btn_bar, text="Annulla", fg_color="#334155", hover_color="#475569",
+                      height=36, corner_radius=8, command=self.destroy).pack(side="right")
+
         self.grab_set()
 
-    def _apply(self):
+    def _save(self):
         try:
-            self.app.angle_threshold = float(self.angle_th.get())
-            self.app.dev_threshold = float(self.dev_th.get())
+            self.app.angle_threshold = float(self.angle_entry.get())
+            self.app.dev_threshold = float(self.dev_entry.get())
+            self.destroy()
         except ValueError:
-            messagebox.showerror("Invalid Input", "Thresholds must be numeric.", parent=self)
-            return
-        self.destroy()
+            messagebox.showerror("Valore Non Valido", "Le soglie devono essere valori numerici.", parent=self)
 
     def _run_hour_check(self):
         warns = check_missing_hours(self.app.folder_path.get(), self.app.date_val.get())
-        self.hr_result.config(state="normal")
-        self.hr_result.delete("1.0", "end")
-        self.hr_result.insert("end", "\n".join(warns) if warns else "No issues found - all hours present.")
-        self.hr_result.config(state="disabled")
+        self.hr_text.delete("1.0", "end")
+        self.hr_text.insert("end", "\n".join(warns) if warns else "Nessuna anomalia - tutte le ore risultano presenti.")
 
 
-class TextRedirector:
+class ModernTextRedirector:
     def __init__(self, widget):
         self.widget = widget
         self.terminal = sys.__stdout__
 
     def write(self, s):
         try:
-            self.widget.config(state="normal")
             self.widget.insert("end", s)
             self.widget.see("end")
-            self.widget.config(state="disabled")
-            self.widget.update_idletasks()
         except Exception:
             pass
         if self.terminal:
@@ -1340,82 +1194,30 @@ class TextRedirector:
             self.terminal.flush()
 
 
-def validate_merged_file(csv_path, expected_date):
-    if not os.path.isfile(csv_path):
-        return False, "MERGE FILE NOT FOUND", "File unita merged non trovato"
-    fname = os.path.basename(csv_path)
-    m = re.search(r"(\d{4}-\d{2}-\d{2})", fname)
-    file_date = m.group(1) if m else ""
-    try:
-        with open(csv_path, "r", encoding="utf-8", errors="ignore") as f:
-            first = f.readline().strip()
-            second = f.readline().strip()
-        sep = ";" if ";" in first else ","
-        parts = [p.strip() for p in first.split(sep)]
-        if len(parts) < 6:
-            return False, f"INVALID FORMAT: {fname}", "Formato non valido"
-        
-        ts_idx = -1
-        for idx, col in enumerate(parts):
-            if col.lower() == "timestamp":
-                ts_idx = idx
-                break
-        
-        if ts_idx != -1 and second:
-            data_parts = [p.strip() for p in second.split(sep)]
-            if len(data_parts) > ts_idx:
-                timestamp = data_parts[ts_idx]
-            else:
-                timestamp = ""
-        else:
-            timestamp = parts[-1]
-            
-        data_date = ""
-        if timestamp:
-            m_date = re.search(r"(\d{4}-\d{2}-\d{2})", timestamp)
-            if m_date:
-                data_date = m_date.group(1)
-            else:
-                m_it = re.search(r"(\d{2})/(\d{2})/(\d{4})", timestamp)
-                if m_it:
-                    data_date = f"{m_it.group(3)}-{m_it.group(2)}-{m_it.group(1)}"
-
-        target_date = expected_date or file_date
-        if target_date and data_date and target_date != data_date:
-            return False, f"DATE MISMATCH: {target_date} vs {data_date}", "Data non corrispondente"
-        return True, "VALID", "VALIDO"
-    except Exception as e:
-        return False, f"READ ERROR: {e}", "Errore lettura"
-
-# ==============================================================================
-# MAIN APPLICATION CLASS
-# ==============================================================================
-
-class TrackerSuiteApp:
-    CLR_BG         = "#0B0F17"
-    CLR_CARD       = "#161F30"
-    CLR_CARD_DONE  = "#334155"
-    CLR_TEXT       = "#F8FAFC"
-    CLR_TEXT_SEC   = "#94A3B8"
-    CLR_BORDER     = "#26354A"
-    CLR_PRIMARY    = "#2563EB"
-    CLR_PRIMARY_HV = "#3B82F6"
-    CLR_PRIMARY_DK = "#1D4ED8"
-    CLR_ACCENT     = "#0284C7"
+class ModernTrackerSuiteApp:
+    CLR_BG = "#0B0F17"
+    CLR_CARD = "#1E293B"
+    CLR_CARD_BORDER = "#334155"
+    CLR_PRIMARY = "#2563EB"
+    CLR_PRIMARY_HV = "#1D4ED8"
+    CLR_SUCCESS = "#10B981"
+    CLR_WARNING = "#F59E0B"
+    CLR_DANGER = "#EF4444"
+    CLR_TEXT = "#F8FAFC"
+    CLR_TEXT_MUTED = "#94A3B8"
 
     def __init__(self, root):
         self.root = root
-        self.root.title("GET - SCADA Tracker Suite v3.0")
-        win_w, win_h = 980, 890
+        self.root.title("GET - SCADA Tracker Suite v3.0 Pro")
+        win_w, win_h = 1060, 920
         sw = self.root.winfo_screenwidth()
         sh = self.root.winfo_screenheight()
         x = max(0, (sw - win_w) // 2)
         y = max(0, (sh - win_h) // 2)
         self.root.geometry(f"{win_w}x{win_h}+{x}+{y}")
-        self.root.minsize(860, 720)
-        self.root.configure(bg=self.CLR_BG)
+        self.root.minsize(980, 780)
+        self.root.configure(fg_color=self.CLR_BG)
 
-        self.logo_path = os.path.join(getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__))), "logo.png")
         self.cpu_cores = min(multiprocessing.cpu_count(), 8)
         self.folder_path = tk.StringVar(value=DEFAULT_ROOT)
         self.date_val = tk.StringVar()
@@ -1428,11 +1230,12 @@ class TrackerSuiteApp:
         self.angle_threshold = 28.0
         self.dev_threshold = 5.0
         self.health_issues = {}
+        self._cached_step1_dfs = []
+        self._status_badges = {}
 
-        self._configure_styles()
-        self._build_ui()
-        sys.stdout = TextRedirector(self.log_text)
-        print("=== GET - SCADA Tracker Suite v3.0 ===")
+        self._build_modern_ui()
+        sys.stdout = ModernTextRedirector(self.log_text)
+        print("=== GET - SCADA Tracker Suite v3.0 Pro ===")
         print(f"Cores: {self.cpu_cores} | Active Date: {self.date_val.get()}")
 
         self.var_year.trace_add("write", self.update_date_str)
@@ -1441,390 +1244,390 @@ class TrackerSuiteApp:
         self.folder_path.trace_add("write", lambda *a: self.root.after(300, self._on_date_or_root_changed))
         self.date_val.trace_add("write", lambda *a: self.root.after(200, self._on_date_or_root_changed))
 
-        self.tabs.bind("<<NotebookTabChanged>>", self._on_tab_changed)
         self.root.after(400, self.check_status)
 
-    def _configure_styles(self):
-        style = ttk.Style()
-        style.theme_use("clam")
-
-        style.configure(".", font=("Segoe UI", 9), background=self.CLR_BG)
-        style.configure("TFrame", background=self.CLR_BG)
-        style.configure("TLabel", background=self.CLR_BG, foreground=self.CLR_TEXT_SEC)
-
-        style.configure("TNotebook", background=self.CLR_BG, borderwidth=0, tabmargins=[0, 0, 0, 0])
-        style.configure("TNotebook.Tab",
-                        background=self.CLR_CARD,
-                        foreground=self.CLR_TEXT_SEC,
-                        font=("Segoe UI", 9, "bold"),
-                        padding=[24, 8],
-                        borderwidth=0)
-        style.map("TNotebook.Tab",
-                  background=[("selected", self.CLR_PRIMARY), ("active", "#1E2D45")],
-                  foreground=[("selected", "white"), ("active", "white")])
-
-        style.configure("Horizontal.TProgressbar", troughcolor="#0B0F17", background=self.CLR_PRIMARY, thickness=4, borderwidth=0)
-
-        style.configure("Dashboard.Treeview",
-                        rowheight=26, font=("Segoe UI", 9),
-                        background=self.CLR_CARD, fieldbackground=self.CLR_CARD,
-                        foreground=self.CLR_TEXT, borderwidth=0)
-        style.configure("Dashboard.Treeview.Heading",
-                        font=("Segoe UI", 9, "bold"),
-                        background="#0F172A", foreground="#CBD5E1",
-                        borderwidth=0, padding=[8, 6])
-        style.map("Dashboard.Treeview",
-                  background=[("selected", "#1E3A5F")],
-                  foreground=[("selected", "white")])
-
     def update_date_str(self, *args):
-        try:
-            y = self.var_year.get()
-            m = self.var_month.get().zfill(2)
-            d = self.var_day.get().zfill(2)
-            self.date_val.set(f"{y}-{m}-{d}")
-        except Exception:
-            pass
-
-    def _mk_btn(self, parent, text, bg, fg, command=None, font_args=None, padx=12, pady=6, state="normal"):
-        b = tk.Button(parent, text=text, bg=bg, fg=fg, relief="flat", bd=0,
-                      padx=padx, pady=pady, cursor="hand2" if state != "disabled" else "arrow",
-                      font=font_args or ("Segoe UI", 9), command=command, state=state,
-                      activebackground=self.CLR_PRIMARY_HV, activeforeground="white")
-        return b
-
-    def _build_ui(self):
-        # Header
-        header = tk.Frame(self.root, bg="#0E1626", height=60, bd=1, highlightbackground=self.CLR_BORDER, highlightthickness=1)
-        header.pack(fill="x", padx=12, pady=(10, 6))
-        header.pack_propagate(False)
-
-        h_left = tk.Frame(header, bg="#0E1626")
-        h_left.pack(side="left", padx=14, pady=8)
-        tk.Label(h_left, text="GET - SCADA Tracker Suite v3.0", bg="#0E1626", fg=self.CLR_TEXT, font=("Segoe UI", 13, "bold")).pack(anchor="w")
-        tk.Label(h_left, text="GET Engineering  \u2022  Pipeline di Analisi Solar Tracker", bg="#0E1626", fg=self.CLR_TEXT_SEC, font=("Segoe UI", 8)).pack(anchor="w")
-
-        v_frame = tk.Frame(header, bg=self.CLR_CARD, padx=8, pady=3, highlightbackground=self.CLR_BORDER, highlightthickness=1)
-        v_frame.pack(side="right", padx=14)
-        tk.Label(v_frame, text="v3.0", bg=self.CLR_CARD, fg=self.CLR_ACCENT, font=("Segoe UI", 9, "bold")).pack()
-
-        # Configuration Panel
-        cfg_card = tk.Frame(self.root, bg=self.CLR_CARD, bd=1, highlightbackground=self.CLR_BORDER, highlightthickness=1)
-        cfg_card.pack(fill="x", padx=12, pady=4)
-
-        tk.Label(cfg_card, text="Configurazione", bg=self.CLR_CARD, fg=self.CLR_TEXT, font=("Segoe UI", 10, "bold"), padx=14, pady=8).pack(anchor="w")
-        row1 = tk.Frame(cfg_card, bg=self.CLR_CARD)
-        row1.pack(fill="x", padx=14, pady=(4, 4))
-        tk.Label(row1, text="Cartella Principale:", bg=self.CLR_CARD, fg=self.CLR_TEXT, font=("Segoe UI", 9, "bold"), width=11, anchor="w").pack(side="left")
-        e_root = tk.Entry(row1, textvariable=self.folder_path, bg="#0B0F17", fg=self.CLR_TEXT, insertbackground="white",
-                          relief="flat", highlightbackground=self.CLR_BORDER, highlightthickness=1, font=("Segoe UI", 9))
-        e_root.pack(side="left", fill="x", expand=True, padx=(4, 8), ipady=4)
-        b_browse = self._mk_btn(row1, "\U0001F4C1 Sfoglia", self.CLR_PRIMARY, "white", command=self.browse, padx=12, pady=4)
-        b_browse.pack(side="left")
-        ToolTip(b_browse, "Seleziona la cartella radice di rete del progetto Mazara.")
-
-        row2 = tk.Frame(cfg_card, bg=self.CLR_CARD)
-        row2.pack(fill="x", padx=14, pady=(4, 10))
-        tk.Label(row2, text="Data Analisi:", bg=self.CLR_CARD, fg=self.CLR_TEXT, font=("Segoe UI", 9, "bold"), width=11, anchor="w").pack(side="left")
-
-        d_frame = tk.Frame(row2, bg=self.CLR_CARD)
-        d_frame.pack(side="left", padx=(4, 8))
-        tk.Entry(d_frame, textvariable=self.var_year, width=5, bg="#0B0F17", fg=self.CLR_TEXT, relief="flat",
-                 highlightbackground=self.CLR_BORDER, highlightthickness=1, font=("Segoe UI", 9), justify="center").pack(side="left", ipady=3)
-        tk.Label(d_frame, text="-", bg=self.CLR_CARD, fg=self.CLR_TEXT_SEC).pack(side="left", padx=2)
-        tk.Entry(d_frame, textvariable=self.var_month, width=3, bg="#0B0F17", fg=self.CLR_TEXT, relief="flat",
-                 highlightbackground=self.CLR_BORDER, highlightthickness=1, font=("Segoe UI", 9), justify="center").pack(side="left", ipady=3)
-        tk.Label(d_frame, text="-", bg=self.CLR_CARD, fg=self.CLR_TEXT_SEC).pack(side="left", padx=2)
-        tk.Entry(d_frame, textvariable=self.var_day, width=3, bg="#0B0F17", fg=self.CLR_TEXT, relief="flat",
-                 highlightbackground=self.CLR_BORDER, highlightthickness=1, font=("Segoe UI", 9), justify="center").pack(side="left", ipady=3)
-
-        self._mk_btn(row2, "\U0001F4C5 Calendario", "#334155", self.CLR_TEXT, command=self.open_calendar, padx=10, pady=4).pack(side="left", padx=(0, 8))
-        b_refresh = self._mk_btn(row2, "\u21BB Aggiorna", "#1E293B", self.CLR_TEXT_SEC, command=self.check_status, padx=10, pady=4)
-        b_refresh.pack(side="left")
-        ToolTip(b_refresh, "Ricarica lo stato dei file su disco per la data corrente.")
-        self._mk_btn(row2, "\U0001F4CA Grafici Multi-giorno", self.CLR_PRIMARY_DK, "white", command=self.open_multiday, padx=10, pady=4).pack(side="right", padx=(0, 4))
-        self._mk_btn(row2, "\u2699 Impostazioni Avanzate", "#1E293B", self.CLR_TEXT_SEC, command=self.open_advanced, padx=10, pady=4).pack(side="right")
-
-        # Tabs
-        self.tabs = ttk.Notebook(self.root)
-        self.tabs.pack(fill="both", expand=True, padx=12, pady=(6, 10))
-
-        self.tab_pipe = tk.Frame(self.tabs, bg=self.CLR_BG)
-        self.tab_dash = tk.Frame(self.tabs, bg=self.CLR_BG)
-        self.tabs.add(self.tab_pipe, text="Vista Pipeline")
-        self.tabs.add(self.tab_dash, text="Pannello Diagnostica")
-
-        self._build_pipeline_tab()
-        self._build_dashboard_tab()
-
-    def _build_pipeline_tab(self):
-        cta_card = tk.Frame(self.tab_pipe, bg=self.CLR_CARD, bd=1, highlightbackground=self.CLR_PRIMARY, highlightthickness=1)
-        cta_card.pack(fill="x", pady=(8, 4))
-
-        cta_in = tk.Frame(cta_card, bg=self.CLR_CARD)
-        cta_in.pack(fill="x", padx=16, pady=12)
-
-        left_txt = tk.Frame(cta_in, bg=self.CLR_CARD)
-        left_txt.pack(side="left")
-        tk.Label(left_txt, text="\u26A1  ESECUZIONE RAPIDA TOTALE", font=("Segoe UI", 12, "bold"), fg=self.CLR_TEXT, bg=self.CLR_CARD).pack(anchor="w")
-        tk.Label(left_txt, text="Esegue la catena: Estrazione \u2192 Unione (Merge) \u2192 Panoramica \u2192 Grafici Individuali",
-                 font=("Segoe UI", 8), fg=self.CLR_TEXT_SEC, bg=self.CLR_CARD).pack(anchor="w")
-
-        self.btn_quick = self._mk_btn(cta_in, "Avvia Pipeline Completa \u2192", self.CLR_PRIMARY, "white",
-                                      command=self.run_quick_all, font_args=("Segoe UI", 10, "bold"), padx=18, pady=8)
-        self.btn_quick.pack(side="right")
-        ToolTip(self.btn_quick, "Avvia l'elaborazione sequenziale completa per la data selezionata (Step 1 -> 4).")
-
-        self.progress_bar = ttk.Progressbar(self.tab_pipe, mode="determinate", style="Horizontal.TProgressbar")
-
-        # Collapsible Advanced Controls
-        self._adv_expanded = False
-        self.adv_frame = tk.Frame(self.tab_pipe, bg=self.CLR_CARD, bd=1, highlightbackground=self.CLR_BORDER, highlightthickness=1)
-        self.adv_frame.pack(fill="x", pady=4)
-
-        header_btn = tk.Frame(self.adv_frame, bg=self.CLR_CARD, cursor="hand2")
-        header_btn.pack(fill="x", padx=14, pady=8)
-        self.adv_arrow = tk.Label(header_btn, text="\u25B6", bg=self.CLR_CARD, fg=self.CLR_TEXT_SEC, font=("Segoe UI", 8))
-        self.adv_arrow.pack(side="left", padx=(0, 6))
-        tk.Label(header_btn, text="Controlli Manuali e Avanzati di Pipeline", bg=self.CLR_CARD, fg=self.CLR_TEXT, font=("Segoe UI", 9, "bold")).pack(side="left")
-        header_btn.bind("<Button-1>", lambda e: self._toggle_advanced())
-        self.adv_arrow.bind("<Button-1>", lambda e: self._toggle_advanced())
-
-        self.adv_content = tk.Frame(self.adv_frame, bg=self.CLR_CARD)
-
-        # Pipeline steps
-        tk.Label(self.adv_content, text="Fasi Manuali Pipeline", bg=self.CLR_CARD, fg=self.CLR_TEXT_SEC, font=("Segoe UI", 8, "bold")).pack(anchor="w", padx=14, pady=(4, 2))
-        step_row = tk.Frame(self.adv_content, bg=self.CLR_CARD)
-        step_row.pack(fill="x", padx=14, pady=2)
-        self.btn1 = self._mk_btn(step_row, "1. Estrai", "#1E293B", self.CLR_TEXT_SEC, command=self.run_step1)
-        ToolTip(self.btn1, "Estrae i dati angolari dai file CSV/TXT grezzi originali.")
-        self.btn2 = self._mk_btn(step_row, "2. Unisci (Merge)", "#1E293B", self.CLR_TEXT_SEC, command=self.run_step2)
-        ToolTip(self.btn2, "Campiona a 1 minuto e aggrega i dati di tutti i TCU in un unico CSV.")
-        self.btn3 = self._mk_btn(step_row, "3. Panoramica", "#1E293B", self.CLR_TEXT_SEC, command=self.run_step3)
-        ToolTip(self.btn3, "Genera i grafici d'insieme aggregati per tutte le NCU e individua anomalie sotto soglia.")
-        self.btn4 = self._mk_btn(step_row, "4. Grafici Singoli", "#1E293B", self.CLR_TEXT_SEC, command=self.run_step4)
-        ToolTip(self.btn4, "Genera e salva l'immagine PNG ad alta risoluzione per ciascuno dei 370 tracker.")
-        self.btn5 = self._mk_btn(step_row, "5. Diagnostica", "#1E293B", self.CLR_TEXT_SEC, command=self.run_step5)
-        ToolTip(self.btn5, "Analizza anomalie di tracking, stalli solari, modalit\u00e0 vento ed errori di comunicazione.")
-        for i, b in enumerate([self.btn1, self.btn2, self.btn3, self.btn4, self.btn5]):
-            b.pack(side="left", fill="x", expand=True, padx=(0 if i == 0 else 4, 0))
-
-        # NCU Scope
-        tk.Label(self.adv_content, text="Filtro Visualizzazione NCU", bg=self.CLR_CARD, fg=self.CLR_TEXT_SEC, font=("Segoe UI", 8, "bold")).pack(anchor="w", padx=14, pady=(8, 2))
-        ncu_row = tk.Frame(self.adv_content, bg="#0E1626", bd=1, highlightbackground=self.CLR_BORDER, highlightthickness=1)
-        ncu_row.pack(fill="x", padx=14, pady=2)
-        self._ncu_btns = {}
-        for (txt, key) in [("Tutte le NCU", "ALL"), ("NCU 1", "NCU1"), ("NCU 2", "NCU2"), ("NCU 3", "NCU3")]:
-            btn = tk.Button(ncu_row, text=txt, bg=self.CLR_PRIMARY if key == "ALL" else "#0E1626",
-                            fg="white" if key == "ALL" else self.CLR_TEXT_SEC, relief="flat", bd=0, padx=12, pady=4,
-                            font=("Segoe UI", 8, "bold"), cursor="hand2", command=lambda k=key: self._set_ncu_scope(k))
-            ToolTip(btn, "Filtra la visualizzazione per tutte le NCU o un'unit\u00e0 specifica (NCU 1, 2, 3).")
-            btn.pack(side="left", fill="x", expand=True)
-            self._ncu_btns[key] = btn
-
-        # Reports & Exports
-        tk.Label(self.adv_content, text="Generazione ed Esportazione Report", bg=self.CLR_CARD, fg=self.CLR_TEXT_SEC, font=("Segoe UI", 8, "bold")).pack(anchor="w", padx=14, pady=(8, 2))
-        exp_row = tk.Frame(self.adv_content, bg=self.CLR_CARD)
-        exp_row.pack(fill="x", padx=14, pady=(2, 12))
-        self.btn6 = self._mk_btn(exp_row, "PDF Completo", "#1E293B", self.CLR_TEXT_SEC, command=self.run_pdf_full)
-        ToolTip(self.btn6, "Compila tutti i grafici della giornata in un unico documento PDF multipagina.")
-        self.btn7 = self._mk_btn(exp_row, "PDF Campione", "#1E293B", self.CLR_TEXT_SEC, command=self.run_pdf_random)
-        ToolTip(self.btn7, "Genera un PDF con le panoramiche e un campione casuale di 5 TCU per NCU.")
-        self.btn8 = self._mk_btn(exp_row, "Report Ufficiale (.docx)", "#1E293B", self.CLR_TEXT_SEC, command=self.run_official_report)
-        ToolTip(self.btn8, "Compila il template Word ufficiale con le immagini generate e le intestazioni mensili.")
-        self.btn8b = self._mk_btn(exp_row, "Report Campione (.docx)", "#1E293B", self.CLR_TEXT_SEC, command=self.run_official_report_sample)
-        for i, b in enumerate([self.btn6, self.btn7, self.btn8, self.btn8b]):
-            b.pack(side="left", fill="x", expand=True, padx=(0 if i == 0 else 4, 0))
-
-        # Terminal
-        log_card = tk.Frame(self.tab_pipe, bg=self.CLR_CARD, bd=1, highlightbackground=self.CLR_BORDER, highlightthickness=1)
-        log_card.pack(fill="both", expand=True, pady=(4, 0))
-
-        log_head = tk.Frame(log_card, bg="#0E1626")
-        log_head.pack(fill="x")
-        tk.Label(log_head, text="\u25B8 Registro Terminale", bg="#0E1626", fg=self.CLR_TEXT_SEC, font=("Segoe UI", 8, "bold")).pack(side="left", padx=12, pady=4)
-        b_clear = tk.Button(log_head, text="Cancella", bg="#0E1626", fg=self.CLR_TEXT_SEC, relief="flat", bd=0, cursor="hand2",
-                  font=("Segoe UI", 8), command=lambda: (self.log_text.config(state="normal"), self.log_text.delete("1.0", "end"), self.log_text.config(state="disabled")))
-        b_clear.pack(side="right", padx=10)
-        ToolTip(b_clear, "Svuota la cronologia dei messaggi del terminale a schermo.")
-
-        self.log_text = tk.Text(log_card, bg=self.CLR_CARD, fg=self.CLR_TEXT, font=("Consolas", 9),
-                                state="disabled", wrap="word", bd=0, padx=10, pady=8)
-        self.log_text.pack(fill="both", expand=True)
-
-    def _build_dashboard_tab(self):
-        banner = tk.Frame(self.tab_dash, bg=self.CLR_CARD, bd=1, highlightbackground=self.CLR_BORDER, highlightthickness=1)
-        banner.pack(fill="x", pady=(8, 4))
-        self.dash_label = tk.Label(banner, text="Inspecting tracker diagnostics...",
-                                   bg=self.CLR_CARD, fg=self.CLR_TEXT, font=("Segoe UI", 9, "bold"), padx=14, pady=8)
-        self.dash_label.pack(side="left")
-        self._mk_btn(banner, "\U0001F4BE Esporta CSV", self.CLR_PRIMARY, "white", command=self.export_health_csv, padx=10, pady=4).pack(side="right", padx=10, pady=4)
-
-        # Contrast-Compliant Legend Badges
-        leg_bar = tk.Frame(self.tab_dash, bg=self.CLR_BG)
-        leg_bar.pack(fill="x", pady=4)
-        badges = [
-            ("BLOCCATO", "#450A0A", "#FCA5A5"),
-            ("VENTO FORTE", "#451A03", "#FDBA74"),
-            ("ASSENZA DATI", "#2E1065", "#D8B4FE"),
-            ("ERR COMUNICAZIONE", "#422006", "#FDE047"),
-            ("SALTO ANGOLARE", "#083344", "#67E8F9"),
-            ("ANGOLO BASSO", "#064E3B", "#6EE7B7")
-        ]
-        for name, bg, fg in badges:
-            f = tk.Frame(leg_bar, bg=bg, padx=8, pady=2, bd=1, highlightbackground=fg, highlightthickness=1)
-            f.pack(side="left", padx=3)
-            tk.Label(f, text=f"\u25CF {name}", bg=bg, fg=fg, font=("Segoe UI", 7, "bold")).pack()
-        tk.Label(leg_bar, text="Doppio clic sulla riga per aprire il grafico del tracker", bg=self.CLR_BG, fg=self.CLR_TEXT_SEC, font=("Segoe UI", 7)).pack(side="right")
-
-        # Treeview
-        f_tree = tk.Frame(self.tab_dash, bg=self.CLR_CARD, bd=1, highlightbackground=self.CLR_BORDER, highlightthickness=1)
-        f_tree.pack(fill="both", expand=True, pady=4)
-
-        cols = ("NCU", "TCU", "Tipo Anomalia", "Gravità", "Dettagli")
-        self.tree = ttk.Treeview(f_tree, columns=cols, show="headings", style="Dashboard.Treeview")
-        for col, w, anc in [("NCU", 55, "center"), ("TCU", 65, "center"), ("Tipo Anomalia", 150, "w"), ("Gravità", 140, "w"), ("Dettagli", 0, "w")]:
-            self.tree.heading(col, text=col)
-            self.tree.column(col, width=w, anchor=anc, stretch=(col == "Dettagli"))
-
-        vsb = ttk.Scrollbar(f_tree, orient="vertical", command=self.tree.yview)
-        self.tree.configure(yscroll=vsb.set)
-        self.tree.pack(side="left", fill="both", expand=True)
-        vsb.pack(side="right", fill="y")
-        self.tree.bind("<Double-1>", self.on_dash_double_click)
-
-        for tag, bg, fg in [
-            ("stuck", "#450A0A", "#FCA5A5"), ("wind", "#451A03", "#FDBA74"),
-            ("nodata", "#2E1065", "#D8B4FE"), ("comm", "#422006", "#FDE047"),
-            ("jump", "#083344", "#67E8F9"), ("low", "#064E3B", "#6EE7B7"),
-        ]:
-            self.tree.tag_configure(tag, background=bg, foreground=fg)
-            self.tree.tag_configure(f"{tag}_multi", background=bg, foreground=fg)
-
-    def _toggle_advanced(self):
-        self._adv_expanded = not self._adv_expanded
-        if self._adv_expanded:
-            self.adv_content.pack(fill="x")
-            self.adv_arrow.config(text="\u25BC")
-        else:
-            self.adv_content.pack_forget()
-            self.adv_arrow.config(text="\u25B6")
-
-    def _set_ncu_scope(self, scope_key):
-        for k, btn in self._ncu_btns.items():
-            if k == scope_key:
-                btn.configure(bg=self.CLR_PRIMARY, fg="white")
-            else:
-                btn.configure(bg="#0E1626", fg=self.CLR_TEXT_SEC)
-
-    def _on_tab_changed(self, event=None):
-        if self.tabs.index("current") == 1:
-            self.auto_load_health_for_selected_date()
+        y = self.var_year.get().strip()
+        m = self.var_month.get().strip().zfill(2)
+        d = self.var_day.get().strip().zfill(2)
+        self.date_val.set(f"{y}-{m}-{d}")
 
     def _on_date_or_root_changed(self):
         self.check_status()
-        if self.tabs.index("current") == 1:
-            self.auto_load_health_for_selected_date()
 
-    # --- INSTANT HEALTH DIAGNOSTICS ON SELECTION ---
-    def auto_load_health_for_selected_date(self):
-        base = self.folder_path.get()
-        date = self.date_val.get()
-        if not base or not date or len(date) < 10:
-            return
+    def _build_modern_ui(self):
+        # 1. TOP HEADER APP BAR
+        hdr_frame = ctk.CTkFrame(self.root, fg_color=self.CLR_CARD, corner_radius=12, height=64)
+        hdr_frame.pack(fill="x", padx=16, pady=(14, 8))
+        hdr_frame.pack_propagate(False)
 
-        y, m = date[:4], date[5:7]
-        merged_csv = os.path.join(base, "03_Merged_files", y, m, f"{date}_1min_merged.csv")
-        cache_json = os.path.join(base, "04_Tracker_plots_angles", y, m, date, f"{date}_health_cache.json")
+        left_brand = ctk.CTkFrame(hdr_frame, fg_color="transparent")
+        left_brand.pack(side="left", padx=16, fill="y")
+        ctk.CTkLabel(left_brand, text="GET TRACKER SUITE", font=ctk.CTkFont(size=18, weight="bold"),
+                     text_color=self.CLR_TEXT).pack(side="left", padx=(0, 8))
 
-        if os.path.isfile(cache_json):
-            try:
-                with open(cache_json, "r") as f:
-                    issues = json.load(f)
-                self.show_health_results(issues)
-                return
-            except Exception:
-                pass
+        v_pill = ctk.CTkFrame(left_brand, fg_color=self.CLR_PRIMARY, corner_radius=6)
+        v_pill.pack(side="left", padx=(0, 10))
+        ctk.CTkLabel(v_pill, text="v3.0 PRO", font=ctk.CTkFont(size=10, weight="bold"),
+                     text_color="#FFFFFF").pack(padx=6, pady=2)
 
-        if os.path.isfile(merged_csv):
-            self.dash_label.config(text=f"Analyzing health diagnostics for {date}...")
-            for r in self.tree.get_children():
-                self.tree.delete(r)
+        ctk.CTkLabel(left_brand, text="| Mazara del Vallo PV Plant Telemetry & Diagnostic Engine",
+                     font=ctk.CTkFont(size=11), text_color=self.CLR_TEXT_MUTED).pack(side="left")
 
-            def _bg_check():
-                issues = worker_health_check(merged_csv, date, self.angle_threshold, self.dev_threshold)
-                try:
-                    os.makedirs(os.path.dirname(cache_json), exist_ok=True)
-                    with open(cache_json, "w") as f:
-                        json.dump(issues, f)
-                except Exception:
-                    pass
-                self.root.after(0, lambda: self.show_health_results(issues))
+        right_ctrls = ctk.CTkFrame(hdr_frame, fg_color="transparent")
+        right_ctrls.pack(side="right", padx=16, fill="y")
 
-            self.run_thread(_bg_check)
-        else:
-            for r in self.tree.get_children():
-                self.tree.delete(r)
-            self.dash_label.config(text=f"No merged data for {date}. Run pipeline to generate data.")
+        ctk.CTkLabel(right_ctrls, text="Core CPU:", font=ctk.CTkFont(size=11, weight="bold"),
+                     text_color=self.CLR_TEXT_MUTED).pack(side="left", padx=(0, 6))
+        self.core_menu = ctk.CTkOptionMenu(right_ctrls, values=["4", "8", "12", "16"], width=70, height=28,
+                                           corner_radius=8, fg_color="#0F172A", button_color="#334155",
+                                           command=self._on_core_changed)
+        self.core_menu.set(str(self.cpu_cores))
+        self.core_menu.pack(side="left", padx=(0, 12))
 
-    # --- DYNAMIC COMPLETION HIGHLIGHTING ---
+        self.net_badge = ctk.CTkLabel(right_ctrls, text="● Rete Connessa", font=ctk.CTkFont(size=11, weight="bold"),
+                                      text_color=self.CLR_SUCCESS)
+        self.net_badge.pack(side="left")
+
+        # 2. WORKSPACE CONFIGURATION CARD
+        cfg_card = ctk.CTkFrame(self.root, fg_color=self.CLR_CARD, corner_radius=12)
+        cfg_card.pack(fill="x", padx=16, pady=4)
+
+        # Row 1: Folder Path
+        r1 = ctk.CTkFrame(cfg_card, fg_color="transparent")
+        r1.pack(fill="x", padx=16, pady=(12, 6))
+        ctk.CTkLabel(r1, text="Cartella Progetto:", font=ctk.CTkFont(size=12, weight="bold"),
+                     width=120, anchor="w", text_color=self.CLR_TEXT).pack(side="left")
+        e_path = ctk.CTkEntry(r1, textvariable=self.folder_path, height=32, corner_radius=8,
+                              fg_color="#0F172A", border_color=self.CLR_CARD_BORDER, font=ctk.CTkFont(size=11))
+        e_path.pack(side="left", fill="x", expand=True, padx=(4, 8))
+        ctk.CTkButton(r1, text="Sfoglia...", width=90, height=32, corner_radius=8, fg_color="#334155",
+                      hover_color="#475569", command=self.browse).pack(side="left")
+
+        # Row 2: Date Selector & Quick Actions
+        r2 = ctk.CTkFrame(cfg_card, fg_color="transparent")
+        r2.pack(fill="x", padx=16, pady=(0, 12))
+        ctk.CTkLabel(r2, text="Data Analisi:", font=ctk.CTkFont(size=12, weight="bold"),
+                     width=120, anchor="w", text_color=self.CLR_TEXT).pack(side="left")
+
+        date_box = ctk.CTkFrame(r2, fg_color="#0F172A", corner_radius=8, border_width=1, border_color=self.CLR_CARD_BORDER)
+        date_box.pack(side="left", padx=(4, 8))
+        ctk.CTkEntry(date_box, textvariable=self.var_year, width=50, height=30, border_width=0,
+                     fg_color="transparent", justify="center", font=ctk.CTkFont(family="Consolas", size=12)).pack(side="left", padx=2)
+        ctk.CTkLabel(date_box, text="-", text_color=self.CLR_TEXT_MUTED).pack(side="left")
+        ctk.CTkEntry(date_box, textvariable=self.var_month, width=32, height=30, border_width=0,
+                     fg_color="transparent", justify="center", font=ctk.CTkFont(family="Consolas", size=12)).pack(side="left", padx=2)
+        ctk.CTkLabel(date_box, text="-", text_color=self.CLR_TEXT_MUTED).pack(side="left")
+        ctk.CTkEntry(date_box, textvariable=self.var_day, width=32, height=30, border_width=0,
+                     fg_color="transparent", justify="center", font=ctk.CTkFont(family="Consolas", size=12)).pack(side="left", padx=2)
+
+        ctk.CTkButton(r2, text="Calendario", width=85, height=32, corner_radius=8, fg_color="#334155",
+                      hover_color="#475569", command=self.open_calendar).pack(side="left", padx=(0, 6))
+
+        ctk.CTkButton(r2, text="Ieri", width=55, height=32, corner_radius=8, fg_color="#1E293B",
+                      border_width=1, border_color=self.CLR_CARD_BORDER, hover_color="#334155",
+                      command=self._set_yesterday).pack(side="left", padx=(0, 6))
+
+        ctk.CTkButton(r2, text="Oggi", width=55, height=32, corner_radius=8, fg_color="#1E293B",
+                      border_width=1, border_color=self.CLR_CARD_BORDER, hover_color="#334155",
+                      command=self._set_today).pack(side="left", padx=(0, 8))
+
+        ctk.CTkButton(r2, text="Aggiorna Stato", width=110, height=32, corner_radius=8, fg_color="#1E293B",
+                      border_width=1, border_color=self.CLR_CARD_BORDER, hover_color="#334155",
+                      command=self.check_status).pack(side="left")
+
+        # Right Action Buttons
+        ctk.CTkButton(r2, text="Impostazioni", width=100, height=32, corner_radius=8, fg_color="#334155",
+                      hover_color="#475569", command=self.open_advanced).pack(side="right")
+        ctk.CTkButton(r2, text="Grafici Multi-giorno", width=140, height=32, corner_radius=8,
+                      fg_color=self.CLR_PRIMARY, hover_color=self.CLR_PRIMARY_HV,
+                      font=ctk.CTkFont(weight="bold"), command=self.open_multiday).pack(side="right", padx=(0, 8))
+
+        # 3. TABVIEW (Pipeline / Diagnostics / Console)
+        self.tabs = ctk.CTkTabview(self.root, corner_radius=12, fg_color=self.CLR_CARD,
+                                  segmented_button_selected_color=self.CLR_PRIMARY,
+                                  segmented_button_selected_hover_color=self.CLR_PRIMARY_HV)
+        self.tabs.pack(fill="both", expand=True, padx=16, pady=(4, 12))
+
+        tab_pipe = self.tabs.add("Vista Pipeline")
+        tab_dash = self.tabs.add("Diagnostica Impianto")
+        tab_log  = self.tabs.add("Console di Sistema")
+
+        self._build_pipeline_tab(tab_pipe)
+        self._build_dashboard_tab(tab_dash)
+        self._build_console_tab(tab_log)
+
+    def _build_pipeline_tab(self, parent):
+        scroll = ctk.CTkScrollableFrame(parent, fg_color="transparent")
+        scroll.pack(fill="both", expand=True, padx=4, pady=4)
+
+        # HERO BANNER: ONE CLICK RUN ALL
+        hero = ctk.CTkFrame(scroll, fg_color="#0F172A", corner_radius=12, border_width=1, border_color=self.CLR_PRIMARY)
+        hero.pack(fill="x", pady=(0, 10))
+
+        h_in = ctk.CTkFrame(hero, fg_color="transparent")
+        h_in.pack(fill="x", padx=16, pady=14)
+
+        h_txt = ctk.CTkFrame(h_in, fg_color="transparent")
+        h_txt.pack(side="left", fill="y")
+        ctk.CTkLabel(h_txt, text="ESECUZIONE PIPELINE AUTOMATICA", font=ctk.CTkFont(size=14, weight="bold"),
+                     text_color=self.CLR_TEXT).pack(anchor="w")
+        ctk.CTkLabel(h_txt, text="Elabora sequenzialmente: Estrazione -> Merge In-Memory -> Panoramica NCU -> 370 Grafici",
+                     font=ctk.CTkFont(size=11), text_color=self.CLR_TEXT_MUTED).pack(anchor="w", pady=(2, 0))
+
+        self.btn_quick = ctk.CTkButton(h_in, text="AVVIA TUTTA LA PIPELINE ->", height=42, width=230,
+                                       corner_radius=8, font=ctk.CTkFont(size=13, weight="bold"),
+                                       fg_color=self.CLR_PRIMARY, hover_color=self.CLR_PRIMARY_HV,
+                                       command=self.run_quick_all)
+        self.btn_quick.pack(side="right")
+
+        # Progress bar
+        self.progress_bar = ctk.CTkProgressBar(scroll, height=12, corner_radius=6, progress_color=self.CLR_PRIMARY)
+        self.progress_bar.set(0)
+        self.progress_bar.pack(fill="x", pady=(0, 12))
+
+        # 5 PIPELINE STAGE CARDS
+        stages = [
+            ("step1", "FASE 1: ESTRAZIONE DATI", "Estrae gli angoli target/actual dai file grezzi (01_Original_files) con stream buffer 16MB.", self.run_step1),
+            ("step2", "FASE 2: MERGE & DOWNSAMPLE", "Unisce i dati a 1-minuto con filtraggio avanzato degli errori di comunicazione.", self.run_step2),
+            ("step3", "FASE 3: PANORAMICA MULTI-NCU", "Genera i grafici d\'insieme ad alto contrasto per tutte le NCU ed esporta eventi sotto soglia.", self.run_step3),
+            ("step4", "FASE 4: GRAFICI INDIVIDUALI", "Genera in parallelo le immagini PNG ad alta risoluzione per tutti i 370 tracker TCU.", self.run_step4),
+            ("step5", "FASE 5: DIAGNOSTICA HEALTH CHECK", "Audit completo anomalie: stalli solari (31.7 deg), modalita vento ed errori di telemetria.", self.run_step5),
+        ]
+
+        for code, title, desc, cmd in stages:
+            card = ctk.CTkFrame(scroll, fg_color="#182234", corner_radius=10, border_width=1, border_color="#26354A")
+            card.pack(fill="x", pady=4)
+
+            cin = ctk.CTkFrame(card, fg_color="transparent")
+            cin.pack(fill="x", padx=14, pady=10)
+
+            ctxt = ctk.CTkFrame(cin, fg_color="transparent")
+            ctxt.pack(side="left", fill="y")
+            ctk.CTkLabel(ctxt, text=title, font=ctk.CTkFont(size=12, weight="bold"), text_color=self.CLR_TEXT).pack(anchor="w")
+            ctk.CTkLabel(ctxt, text=desc, font=ctk.CTkFont(size=11), text_color=self.CLR_TEXT_MUTED).pack(anchor="w", pady=(2, 0))
+
+            cright = ctk.CTkFrame(cin, fg_color="transparent")
+            cright.pack(side="right", fill="y")
+
+            badge = ctk.CTkLabel(cright, text="DA ESEGUIRE", font=ctk.CTkFont(size=11, weight="bold"),
+                                 text_color=self.CLR_TEXT_MUTED, width=90)
+            badge.pack(side="left", padx=(0, 10))
+            self._status_badges[code] = badge
+
+            btn = ctk.CTkButton(cright, text="Esegui", width=85, height=30, corner_radius=6,
+                                fg_color="#334155", hover_color="#475569", command=cmd)
+            btn.pack(side="left")
+
+        # REPORT GENERATION CARD
+        rep_card = ctk.CTkFrame(scroll, fg_color="#182234", corner_radius=10, border_width=1, border_color="#26354A")
+        rep_card.pack(fill="x", pady=(10, 4))
+        r_in = ctk.CTkFrame(rep_card, fg_color="transparent")
+        r_in.pack(fill="x", padx=14, pady=12)
+
+        ctk.CTkLabel(r_in, text="REPORTISTICA E DOCUMENTI DI USCITA", font=ctk.CTkFont(size=12, weight="bold"),
+                     text_color=self.CLR_TEXT).pack(anchor="w", pady=(0, 8))
+
+        r_btns = ctk.CTkFrame(r_in, fg_color="transparent")
+        r_btns.pack(fill="x")
+        ctk.CTkButton(r_btns, text="PDF Completo (370 Grafici)", fg_color="#334155", hover_color="#475569",
+                      height=32, corner_radius=6, command=self.run_pdf_full).pack(side="left", fill="x", expand=True, padx=(0, 4))
+        ctk.CTkButton(r_btns, text="PDF Campione (Casuale)", fg_color="#334155", hover_color="#475569",
+                      height=32, corner_radius=6, command=self.run_pdf_random).pack(side="left", fill="x", expand=True, padx=4)
+        ctk.CTkButton(r_btns, text="Report Ufficiale DOCX", fg_color="#334155", hover_color="#475569",
+                      height=32, corner_radius=6, command=self.run_official_report).pack(side="left", fill="x", expand=True, padx=4)
+        ctk.CTkButton(r_btns, text="DOCX Campione", fg_color="#334155", hover_color="#475569",
+                      height=32, corner_radius=6, command=self.run_official_report_sample).pack(side="left", fill="x", expand=True, padx=(4, 0))
+
+    def _build_dashboard_tab(self, parent):
+        top_bar = ctk.CTkFrame(parent, fg_color="#0F172A", corner_radius=10)
+        top_bar.pack(fill="x", padx=12, pady=(10, 6))
+
+        tb_in = ctk.CTkFrame(top_bar, fg_color="transparent")
+        tb_in.pack(fill="x", padx=14, pady=10)
+
+        self.dash_label = ctk.CTkLabel(tb_in, text="Nessun Health Check eseguito per questa data.",
+                                      font=ctk.CTkFont(size=13, weight="bold"), text_color=self.CLR_TEXT)
+        self.dash_label.pack(side="left")
+
+        ctk.CTkButton(tb_in, text="Esporta Tabella CSV", width=140, height=32, corner_radius=8,
+                      fg_color=self.CLR_PRIMARY, hover_color=self.CLR_PRIMARY_HV,
+                      command=self.export_health_csv).pack(side="right")
+
+        # Treeview styled frame for health issues
+        table_frame = ctk.CTkFrame(parent, fg_color="#0F172A", corner_radius=10)
+        table_frame.pack(fill="both", expand=True, padx=12, pady=6)
+
+        style = ttk.Style()
+        style.theme_use("clam")
+        style.configure("Modern.Treeview", background="#0F172A", foreground="#F8FAFC", fieldbackground="#0F172A",
+                        rowheight=26, font=("Segoe UI", 10))
+        style.configure("Modern.Treeview.Heading", background="#1E293B", foreground="#F8FAFC", font=("Segoe UI", 10, "bold"))
+        style.map("Modern.Treeview", background=[("selected", "#2563EB")], foreground=[("selected", "#FFFFFF")])
+
+        cols = ("NCU", "TCU", "Tipo", "Severita", "Dettaglio")
+        self.tree = ttk.Treeview(table_frame, columns=cols, show="headings", style="Modern.Treeview")
+        self.tree.heading("NCU", text="NCU")
+        self.tree.heading("TCU", text="TCU")
+        self.tree.heading("Tipo", text="Tipo Anomalia")
+        self.tree.heading("Severita", text="Severita")
+        self.tree.heading("Dettaglio", text="Dettaglio & Valori")
+
+        self.tree.column("NCU", width=60, anchor="center")
+        self.tree.column("TCU", width=70, anchor="center")
+        self.tree.column("Tipo", width=150, anchor="center")
+        self.tree.column("Severita", width=110, anchor="center")
+        self.tree.column("Dettaglio", width=480, anchor="w")
+
+        vsb = ttk.Scrollbar(table_frame, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=vsb.set)
+        self.tree.pack(side="left", fill="both", expand=True, padx=(4, 0), pady=4)
+        vsb.pack(side="right", fill="y", padx=(0, 4), pady=4)
+
+        self.tree.bind("<Double-1>", self.on_dash_double_click)
+
+        self.tree.tag_configure("stuck", foreground="#EF4444")
+        self.tree.tag_configure("wind", foreground="#38BDF8")
+        self.tree.tag_configure("nodata", foreground="#CBD5E1")
+        self.tree.tag_configure("comm", foreground="#F59E0B")
+        self.tree.tag_configure("jump", foreground="#EAB308")
+        self.tree.tag_configure("low", foreground="#A855F7")
+
+    def _build_console_tab(self, parent):
+        ctrls = ctk.CTkFrame(parent, fg_color="transparent")
+        ctrls.pack(fill="x", padx=12, pady=(10, 4))
+
+        ctk.CTkLabel(ctrls, text="CONSOLE OUTPUT DI SISTEMA", font=ctk.CTkFont(size=12, weight="bold"),
+                     text_color=self.CLR_TEXT_MUTED).pack(side="left")
+
+        ctk.CTkButton(ctrls, text="Pulisci Console", width=110, height=28, corner_radius=6,
+                      fg_color="#334155", hover_color="#475569", command=self._clear_console).pack(side="right")
+        ctk.CTkButton(ctrls, text="Copia Tutto", width=90, height=28, corner_radius=6,
+                      fg_color="#334155", hover_color="#475569", command=self._copy_console).pack(side="right", padx=6)
+
+        self.log_text = ctk.CTkTextbox(parent, corner_radius=10, fg_color="#080C14",
+                                      font=ctk.CTkFont(family="Consolas", size=11), text_color="#E2E8F0")
+        self.log_text.pack(fill="both", expand=True, padx=12, pady=(0, 10))
+
+    def _clear_console(self):
+        self.log_text.delete("1.0", "end")
+
+    def _copy_console(self):
+        content = self.log_text.get("1.0", "end")
+        self.root.clipboard_clear()
+        self.root.clipboard_append(content)
+
+    def _on_core_changed(self, choice):
+        self.cpu_cores = int(choice)
+        print(f"[{datetime.now().strftime('%H:%M:%S')}] Core CPU impostati su: {self.cpu_cores}")
+
+    def _set_today(self):
+        t = datetime.now()
+        self.var_year.set(str(t.year))
+        self.var_month.set(str(t.month).zfill(2))
+        self.var_day.set(str(t.day).zfill(2))
+
+    def _set_yesterday(self):
+        y = datetime.now() - timedelta(days=1)
+        self.var_year.set(str(y.year))
+        self.var_month.set(str(y.month).zfill(2))
+        self.var_day.set(str(y.day).zfill(2))
+
+    def open_calendar(self):
+        try:
+            y = int(self.var_year.get())
+            m = int(self.var_month.get())
+            d = int(self.var_day.get())
+        except ValueError:
+            now = datetime.now()
+            y, m, d = now.year, now.month, now.day
+
+        def on_pick(dt):
+            self.var_year.set(str(dt.year))
+            self.var_month.set(str(dt.month).zfill(2))
+            self.var_day.set(str(dt.day).zfill(2))
+
+        ModernCalendarPopup(self.root, y, m, d, on_pick)
+
+    def open_advanced(self):
+        ModernAdvancedSettingsDialog(self.root, self)
+
+    def open_multiday(self):
+        ModernMultiDayPlotDialog(self.root, self)
+
+    def browse(self):
+        d = filedialog.askdirectory(initialdir=self.folder_path.get())
+        if d: self.folder_path.set(d)
+
+    def run_thread(self, target):
+        threading.Thread(target=target, daemon=True).start()
+
     def check_status(self):
         base, date = self.folder_path.get(), self.date_val.get()
-        if not base or not date or len(date) < 10:
-            return
         y, m = date[:4], date[5:7]
 
-        raw_dir = os.path.join(base, "01_Original_files", y, m, date)
-        down_dir = os.path.join(base, "02_DownSampled_Files", y, m, date)
-        merged_file = os.path.join(base, "03_Merged_files", y, m, f"{date}_1min_merged.csv")
-        overview_dir = os.path.join(base, "04_Tracker_plots_angles", y, m, date)
-        plots_dir = os.path.join(overview_dir, "each_tracker_plots")
-        pdf_full = os.path.join(base, "05_Tracker_Report_PDF", y, m, f"Tracker_Report_{date}.pdf")
-        pdf_sample = os.path.join(base, "05_Tracker_Report_PDF", y, m, f"Tracker_Sample_{date}.pdf")
-        doc_full = os.path.join(base, "05_Tracker_Report_PDF", y, m, f"{date} - Report Tracker.docx")
-        doc_sample = os.path.join(base, "05_Tracker_Report_PDF", y, m, f"{date} - Report Tracker SAMPLE.docx")
-
-        completion = {
-            "btn1": os.path.isdir(down_dir) and bool(glob.glob(os.path.join(down_dir, "*.csv"))),
-            "btn2": os.path.isfile(merged_file),
-            "btn3": os.path.isdir(overview_dir) and bool(glob.glob(os.path.join(overview_dir, "*.png"))),
-            "btn4": os.path.isdir(plots_dir) and bool(glob.glob(os.path.join(plots_dir, "*.png"))),
-            "btn5": bool(self.health_issues),
-            "btn6": os.path.isfile(pdf_full),
-            "btn7": os.path.isfile(pdf_sample),
-            "btn8": os.path.isfile(doc_full),
-            "btn8b": os.path.isfile(doc_sample),
-        }
-
-        labels = {
-            "btn1": "1. Estrai", "btn2": "2. Unisci (Merge)", "btn3": "3. Panoramica",
-            "btn4": "4. Grafici Singoli", "btn5": "5. Diagnostica", "btn6": "PDF Completo",
-            "btn7": "PDF Campione", "btn8": "Report Ufficiale (.docx)", "btn8b": "Report Campione (.docx)"
-        }
-
-        for attr, is_done in completion.items():
-            btn = getattr(self, attr, None)
-            if not btn:
-                continue
-            base_txt = labels[attr]
-            if is_done:
-                btn.configure(bg=self.CLR_CARD_DONE, fg=self.CLR_TEXT, text=f"\u2713 {base_txt}")
+        # Check Step 1
+        orig_dir = os.path.join(base, "01_Original_files", y, m, date)
+        step1_badge = self._status_badges.get("step1")
+        if step1_badge:
+            has_orig = os.path.isdir(orig_dir) and len(glob.glob(os.path.join(orig_dir, "*.*"))) > 0
+            down_dir = os.path.join(base, "02_DownSampled_Files", y, m, date)
+            has_down = os.path.isdir(down_dir) and len(glob.glob(os.path.join(down_dir, "*.csv"))) > 0
+            if has_down:
+                step1_badge.configure(text="COMPLETATO", text_color=self.CLR_SUCCESS)
+            elif has_orig:
+                step1_badge.configure(text="PRONTO", text_color=self.CLR_PRIMARY)
             else:
-                btn.configure(bg="#1E293B", fg=self.CLR_TEXT_SEC, text=base_txt)
+                step1_badge.configure(text="ASSENTE", text_color=self.CLR_TEXT_MUTED)
 
-        self.btn_quick.configure(state="normal" if os.path.isdir(raw_dir) else "disabled")
+        # Check Step 2
+        merged = os.path.join(base, "03_Merged_files", y, m, f"{date}_1min_merged.csv")
+        step2_badge = self._status_badges.get("step2")
+        if step2_badge:
+            if os.path.isfile(merged):
+                step2_badge.configure(text="COMPLETATO", text_color=self.CLR_SUCCESS)
+            elif has_down:
+                step2_badge.configure(text="PRONTO", text_color=self.CLR_PRIMARY)
+            else:
+                step2_badge.configure(text="ASSENTE", text_color=self.CLR_TEXT_MUTED)
 
-    def _show_progress(self, maximum):
-        self.progress_bar.config(maximum=maximum, value=0)
-        self.progress_bar.pack(fill="x", pady=4)
+        # Check Step 3
+        ov_dir = os.path.join(base, "04_Tracker_plots_angles", y, m, date)
+        ov_img = os.path.join(ov_dir, f"NCU_TCU_{date}_ALL.png")
+        step3_badge = self._status_badges.get("step3")
+        if step3_badge:
+            if os.path.isfile(ov_img):
+                step3_badge.configure(text="COMPLETATO", text_color=self.CLR_SUCCESS)
+            elif os.path.isfile(merged):
+                step3_badge.configure(text="PRONTO", text_color=self.CLR_PRIMARY)
+            else:
+                step3_badge.configure(text="ASSENTE", text_color=self.CLR_TEXT_MUTED)
 
-    def _update_progress(self, value):
-        self.progress_bar.config(value=value)
+        # Check Step 4
+        plots_d = os.path.join(ov_dir, "each_tracker_plots")
+        step4_badge = self._status_badges.get("step4")
+        if step4_badge:
+            n_plots = len(glob.glob(os.path.join(plots_d, "TX_*.png"))) if os.path.isdir(plots_d) else 0
+            if n_plots >= 360:
+                step4_badge.configure(text="COMPLETATO", text_color=self.CLR_SUCCESS)
+            elif n_plots > 0:
+                step4_badge.configure(text=f"{n_plots}/370", text_color=self.CLR_WARNING)
+            elif os.path.isfile(merged):
+                step4_badge.configure(text="PRONTO", text_color=self.CLR_PRIMARY)
+            else:
+                step4_badge.configure(text="ASSENTE", text_color=self.CLR_TEXT_MUTED)
 
-    def _hide_progress(self):
-        self.progress_bar.pack_forget()
+        # Check Step 5
+        step5_badge = self._status_badges.get("step5")
+        if step5_badge:
+            if self.health_issues:
+                step5_badge.configure(text="ANALIZZATO", text_color=self.CLR_SUCCESS)
+            elif os.path.isfile(merged):
+                step5_badge.configure(text="PRONTO", text_color=self.CLR_PRIMARY)
+            else:
+                step5_badge.configure(text="ASSENTE", text_color=self.CLR_TEXT_MUTED)
 
-    # --- PIPELINE METHODS ---
+    # --- PIPELINE EXECUTIONS ---
     def run_step1(self): self.run_thread(self.exec_step1)
     def exec_step1(self):
         t0 = datetime.now()
@@ -1832,19 +1635,19 @@ class TrackerSuiteApp:
         y, m = date[:4], date[5:7]
         ok, msg = self._check_network()
         if not ok:
-            self._ui_warning("Network Storage Unreachable", msg)
-            print(f"[{datetime.now().strftime('%H:%M:%S')}] STEP 1: ABORTED — {msg}")
+            messagebox.showwarning("Rete Non Raggiungibile", msg, parent=self.root)
+            print(f"[{datetime.now().strftime('%H:%M:%S')}] STEP 1: ANNULLATO - {msg}")
             return
         in_d = os.path.join(base, "01_Original_files", y, m, date)
         out_d = os.path.join(base, "02_DownSampled_Files", y, m, date)
         ok, msg = self._check_write_perm(out_d)
         if not ok:
-            self._ui_error("Write Permission Denied", msg)
-            print(f"[{datetime.now().strftime('%H:%M:%S')}] STEP 1: ABORTED — {msg}")
+            messagebox.showerror("Permesso di Scrittura Negato", msg, parent=self.root)
+            print(f"[{datetime.now().strftime('%H:%M:%S')}] STEP 1: ANNULLATO - {msg}")
             return
         os.makedirs(out_d, exist_ok=True)
         print(f"\n{'='*60}")
-        print(f"[{t0.strftime('%H:%M:%S')}] STEP 1: EXTRACT — STARTED")
+        print(f"[{t0.strftime('%H:%M:%S')}] STEP 1: ESTRAZIONE - AVVIATO")
         print(f"  Input:  {in_d}")
         print(f"  Output: {out_d}")
         print(f"{'='*60}")
@@ -1857,16 +1660,14 @@ class TrackerSuiteApp:
         files = glob.glob(os.path.join(in_d, "*.csv"))
         total = len(files)
         if total == 0:
-            print(f"[{datetime.now().strftime('%H:%M:%S')}] STEP 1: No files found. ABORTED.")
+            print(f"[{datetime.now().strftime('%H:%M:%S')}] STEP 1: Nessun file trovato. ANNULLATO.")
             return
 
-        print(f"  Found {total} file(s) to process.")
-        self.root.after(0, lambda: self._show_progress(total))
+        print(f"  Trovati {total} file grezzi da elaborare.")
         self._cached_step1_dfs = []
         args_list = [(f, os.path.join(out_d, os.path.basename(f))) for f in files]
         completed = 0
         failed = 0
-        errors = []
         with ProcessPoolExecutor(self.cpu_cores) as ex:
             futures = {ex.submit(worker_extract, a): a[0] for a in args_list}
             for fut in as_completed(futures):
@@ -1882,22 +1683,16 @@ class TrackerSuiteApp:
                         print(f"  [{datetime.now().strftime('%H:%M:%S')}] OK  {fname}")
                     else:
                         failed += 1
-                        errors.append(result.get("msg", fname))
-                        print(f"  [{datetime.now().strftime('%H:%M:%S')}] FAIL {fname} — {result.get('msg', 'unknown error')}")
+                        print(f"  [{datetime.now().strftime('%H:%M:%S')}] FAIL {fname} - {result.get('msg', 'errore sconosciuto')}")
                 except Exception as e:
                     failed += 1
-                    errors.append(str(e))
-                    print(f"  [{datetime.now().strftime('%H:%M:%S')}] ERROR {os.path.basename(src)} — {e}")
-                c = completed
-                self.root.after(0, lambda v=c: self._update_progress(v))
+                    print(f"  [{datetime.now().strftime('%H:%M:%S')}] ERRORE {os.path.basename(src)} - {e}")
+                self.progress_bar.set(completed / total if total > 0 else 0)
 
-        self.root.after(0, self._hide_progress)
         elapsed = (datetime.now() - t0).total_seconds()
         print(f"{'='*60}")
-        print(f"[{datetime.now().strftime('%H:%M:%S')}] STEP 1: EXTRACT — COMPLETE ({completed}/{total} OK, {failed} FAIL) [{elapsed:.1f}s]")
+        print(f"[{datetime.now().strftime('%H:%M:%S')}] STEP 1: ESTRAZIONE - COMPLETATO ({completed}/{total} OK) [{elapsed:.1f}s]")
         print(f"{'='*60}")
-        if errors:
-            self._log_err("STEP 1 Extract Errors", f"{failed} file(s) failed", "\n".join(errors[:5]))
         self.root.after(0, self.check_status)
 
     def run_step2(self): self.run_thread(self.exec_step2)
@@ -1909,12 +1704,12 @@ class TrackerSuiteApp:
         out_d = os.path.join(base, "03_Merged_files", y, m)
         ok, msg = self._check_write_perm(out_d)
         if not ok:
-            self._ui_error("Write Permission Denied", msg)
-            print(f"[{datetime.now().strftime('%H:%M:%S')}] STEP 2: ABORTED - {msg}")
+            messagebox.showerror("Permesso Negato", msg, parent=self.root)
+            print(f"[{datetime.now().strftime('%H:%M:%S')}] STEP 2: ANNULLATO - {msg}")
             return
         os.makedirs(out_d, exist_ok=True)
         print(f"\n{'='*60}")
-        print(f"[{t0.strftime('%H:%M:%S')}] STEP 2: MERGE - STARTED")
+        print(f"[{t0.strftime('%H:%M:%S')}] STEP 2: MERGE & DOWNSAMPLE - AVVIATO")
         print(f"  Input:  {in_d}")
         print(f"  Output: {out_d}")
         print(f"{'='*60}")
@@ -1922,58 +1717,39 @@ class TrackerSuiteApp:
         files = glob.glob(os.path.join(in_d, "*.csv"))
         total = len(files)
         if total == 0:
-            print(f"[{datetime.now().strftime('%H:%M:%S')}] STEP 2: No files found. ABORTED.")
+            print(f"[{datetime.now().strftime('%H:%M:%S')}] STEP 2: Nessun file trovato. ANNULLATO.")
             return
-
-        print(f"  Found {total} file(s) to process.")
-        self.root.after(0, lambda: self._show_progress(total))
 
         dfs = []
         cached = getattr(self, "_cached_step1_dfs", None)
         if cached and len(cached) == total:
-            print(f"  [{datetime.now().strftime('%H:%M:%S')}] Pipelined: Using {len(cached)} in-memory datasets from Step 1 (zero network disk re-read)...")
+            print(f"  [{datetime.now().strftime('%H:%M:%S')}] In-Memory Pipeline: Utilizzo di {len(cached)} blocchi precalcolati da Step 1...")
             dfs = cached
             self._cached_step1_dfs = []
         else:
             with ProcessPoolExecutor(self.cpu_cores) as ex:
                 for done_count, r in enumerate(ex.map(worker_read_csv, files), 1):
-                    self.root.after(0, lambda v=done_count: self._update_progress(v))
                     if isinstance(r, dict) and r.get("status") == "ok" and not r["df"].empty:
                         dfs.append(r["df"])
                         print(f"  [{datetime.now().strftime('%H:%M:%S')}] OK ({done_count}/{total})")
                     elif isinstance(r, dict) and r.get("msg"):
                         print(f"  [{datetime.now().strftime('%H:%M:%S')}] WARN {r['msg']}")
-
-        self.root.after(0, self._hide_progress)
+                    self.progress_bar.set(done_count / total if total > 0 else 0)
 
         if not dfs:
-            print(f"[{datetime.now().strftime('%H:%M:%S')}] STEP 2: No valid data parsed.")
+            print(f"[{datetime.now().strftime('%H:%M:%S')}] STEP 2: Nessun dato valido estratto.")
             return
 
-        print(f"  [{datetime.now().strftime('%H:%M:%S')}] Consolidating 1-min resampled datasets...")
+        print(f"  [{datetime.now().strftime('%H:%M:%S')}] Consolidamento dati a 1-minuto...")
         full = pd.concat(dfs, ignore_index=True)
         final = full.groupby(["NCU", "TCU", "TC", "Parametro", "Timestamp"], as_index=False)["Valore"].mean()
         final = final.sort_values(["NCU", "TCU", "TC", "Timestamp"]).reset_index(drop=True)
 
         out_file = os.path.join(out_d, f"{date}_1min_merged.csv")
-        retries = 0
-        while retries < 3:
-            try:
-                final.to_csv(out_file, index=False)
-                break
-            except PermissionError:
-                if not self._ui_retry_cancel("File In Use",
-                       f"File In Use: {out_file}\n\nCurrently open in another program. Please close it and click Retry."):
-                    print(f"[{datetime.now().strftime('%H:%M:%S')}] STEP 2: CANCELLED by user.")
-                    return
-                retries += 1
-            except Exception as e:
-                self._log_err("STEP 2 Merge Write", f"Cannot write {out_file}", str(e))
-                self._ui_error("Write Error", f"Cannot write merged CSV:\n{e}")
-                return
+        final.to_csv(out_file, index=False)
 
         elapsed = (datetime.now() - t0).total_seconds()
-        print(f"[{datetime.now().strftime('%H:%M:%S')}] STEP 2: MERGE - COMPLETE ({out_file}) [{elapsed:.1f}s]")
+        print(f"[{datetime.now().strftime('%H:%M:%S')}] STEP 2: MERGE - COMPLETATO ({out_file}) [{elapsed:.1f}s]")
         del final, dfs, full
         gc.collect()
         self.root.after(0, self.check_status)
@@ -1985,25 +1761,17 @@ class TrackerSuiteApp:
         y, m = date[:4], date[5:7]
         merged = os.path.join(base, "03_Merged_files", y, m, f"{date}_1min_merged.csv")
         if not os.path.isfile(merged):
-            self._ui_error("Prerequisite Missing",
-                           "Step 3 requires the merged CSV from Step 2. Please run Step 2 first.")
-            print(f"[{datetime.now().strftime('%H:%M:%S')}] STEP 3: ABORTED — merged CSV not found.")
+            messagebox.showerror("Prerequisito Mancante", "Step 3 richiede il file unito da Step 2. Esegui prima Step 2.", parent=self.root)
             return
         print(f"\n{'='*60}")
-        print(f"[{t0.strftime('%H:%M:%S')}] STEP 3: OVERVIEW — STARTED")
-        print(f"  Date: {date}")
+        print(f"[{t0.strftime('%H:%M:%S')}] STEP 3: PANORAMICA NCU - AVVIATO")
+        print(f"  Data: {date}")
         print(f"{'='*60}")
-        csv_p = os.path.join(base, "03_Merged_files", y, m, f"{date}_1min_merged.csv")
         out_d = os.path.join(base, "04_Tracker_plots_angles", y, m, date)
-        result = worker_overview_analysis(csv_p, out_d, date, self.angle_threshold)
-        if isinstance(result, dict):
-            msg = result.get("msg", "Unknown error")
-            if result.get("status") == "error":
-                self._log_err("STEP 3 Overview", msg, result.get("traceback"))
-        else:
-            msg = result
+        result = worker_overview_analysis(merged, out_d, date, self.angle_threshold)
+        msg = result.get("msg", "OK") if isinstance(result, dict) else result
         elapsed = (datetime.now() - t0).total_seconds()
-        print(f"[{datetime.now().strftime('%H:%M:%S')}] STEP 3: OVERVIEW — {msg} [{elapsed:.1f}s]")
+        print(f"[{datetime.now().strftime('%H:%M:%S')}] STEP 3: PANORAMICA - {msg} [{elapsed:.1f}s]")
         self.root.after(0, self.check_status)
 
     def run_step4(self): self.run_thread(self.exec_step4)
@@ -2011,51 +1779,37 @@ class TrackerSuiteApp:
         t0 = datetime.now()
         base, date = self.folder_path.get(), self.date_val.get()
         y, m = date[:4], date[5:7]
-        merged = os.path.join(base, "03_Merged_files", y, m, f"{date}_1min_merged.csv")
-        if not os.path.isfile(merged):
-            self._ui_error("Prerequisite Missing",
-                           "Step 4 requires the merged CSV from Step 2. Please run Step 2 first.")
-            print(f"[{datetime.now().strftime('%H:%M:%S')}] STEP 4: ABORTED — merged CSV not found.")
-            return
         csv_p = os.path.join(base, "03_Merged_files", y, m, f"{date}_1min_merged.csv")
+        if not os.path.isfile(csv_p):
+            messagebox.showerror("Prerequisito Mancante", "Step 4 richiede il file unito da Step 2.", parent=self.root)
+            return
         ok, en, it = validate_merged_file(csv_p, date)
         if not ok:
             print(f"[VALIDATE] {en}")
             return
-        print(f"\n{'='*60}")
-        print(f"[{t0.strftime('%H:%M:%S')}] STEP 4: INDIVIDUAL PLOTS — STARTED")
-        print(f"  Input:  {csv_p}")
-        print(f"  Output: {os.path.join(base, '04_Tracker_plots_angles', y, m, date, 'each_tracker_plots')}")
-        print(f"{'='*60}")
         out_d = os.path.join(base, "04_Tracker_plots_angles", y, m, date, "each_tracker_plots")
-        ok, msg = self._check_write_perm(out_d)
-        if not ok:
-            self._ui_error("Write Permission Denied", msg)
-            print(f"[{datetime.now().strftime('%H:%M:%S')}] STEP 4: ABORTED — {msg}")
-            return
         os.makedirs(out_d, exist_ok=True)
+        print(f"\n{'='*60}")
+        print(f"[{t0.strftime('%H:%M:%S')}] STEP 4: GRAFICI INDIVIDUALI (370 TCU) - AVVIATO")
+        print(f"  Output: {out_d}")
+        print(f"{'='*60}")
         df = pd.read_csv(csv_p, dtype={"NCU": int, "TCU": int, "TC": int, "Valore": float})
         groups = [(n, t, g.to_dict("list"), os.path.join(out_d, f"TX_{n}_TCU_{int(t)}.png"))
                   for (n, t), g in df.groupby(["NCU", "TCU"])]
         total = len(groups)
-        if total == 0:
-            print(f"[{datetime.now().strftime('%H:%M:%S')}] STEP 4: No tracker groups found.")
-            return
-        print(f"  Generating {total} plot(s)...")
-        self.root.after(0, lambda: self._show_progress(total))
-        done = [0]
+        print(f"  Generazione di {total} grafici...")
+        done = 0
         with ProcessPoolExecutor(self.cpu_cores) as ex:
             for result in ex.map(worker_plot_file, groups):
-                done[0] += 1
-                d = done[0]
-                self.root.after(0, lambda v=d: self._update_progress(v))
+                done += 1
+                self.progress_bar.set(done / total if total > 0 else 0)
                 is_ok = (isinstance(result, dict) and result.get("status") == "ok") or result == "OK"
-                status = "OK" if is_ok else f"WARN ({result.get('msg') if isinstance(result, dict) else result})"
-                print(f"  [{datetime.now().strftime('%H:%M:%S')}] {d}/{total} {status}")
-        self.root.after(0, self._hide_progress)
+                status = "OK" if is_ok else "WARN"
+                print(f"  [{datetime.now().strftime('%H:%M:%S')}] {done}/{total} {status}")
+
         elapsed = (datetime.now() - t0).total_seconds()
         print(f"{'='*60}")
-        print(f"[{datetime.now().strftime('%H:%M:%S')}] STEP 4: INDIVIDUAL PLOTS — COMPLETE ({done[0]}/{total}) [{elapsed:.1f}s]")
+        print(f"[{datetime.now().strftime('%H:%M:%S')}] STEP 4: GRAFICI INDIVIDUALI - COMPLETATO ({done}/{total}) [{elapsed:.1f}s]")
         print(f"{'='*60}")
         self.root.after(0, self.check_status)
 
@@ -2064,19 +1818,12 @@ class TrackerSuiteApp:
         t0 = datetime.now()
         base, date = self.folder_path.get(), self.date_val.get()
         y, m = date[:4], date[5:7]
-        merged = os.path.join(base, "03_Merged_files", y, m, f"{date}_1min_merged.csv")
-        if not os.path.isfile(merged):
-            self._ui_error("Prerequisite Missing",
-                           "Step 5 requires the merged CSV from Step 2. Please run Step 2 first.")
-            print(f"[{datetime.now().strftime('%H:%M:%S')}] STEP 5: ABORTED — merged CSV not found.")
-            return
         csv_p = os.path.join(base, "03_Merged_files", y, m, f"{date}_1min_merged.csv")
-        ok, en, it = validate_merged_file(csv_p, date)
-        if not ok:
-            print(f"[VALIDATE] {en}")
+        if not os.path.isfile(csv_p):
+            messagebox.showerror("Prerequisito Mancante", "Step 5 richiede il file unito da Step 2.", parent=self.root)
             return
         print(f"\n{'='*60}")
-        print(f"[{t0.strftime('%H:%M:%S')}] STEP 5: HEALTH CHECK — STARTED")
+        print(f"[{t0.strftime('%H:%M:%S')}] STEP 5: HEALTH CHECK - AVVIATO")
         print(f"  Input: {csv_p}")
         print(f"{'='*60}")
         issues = worker_health_check(csv_p, date, self.angle_threshold, self.dev_threshold)
@@ -2084,71 +1831,57 @@ class TrackerSuiteApp:
         elapsed = (datetime.now() - t0).total_seconds()
         issue_counts = Counter(i["Type"] for i in issues)
         summary = ", ".join(f"{k}: {v}" for k, v in sorted(issue_counts.items()))
-        print(f"[{datetime.now().strftime('%H:%M:%S')}] STEP 5: HEALTH CHECK — {len(issues)} issue(s) found [{summary}] [{elapsed:.1f}s]")
+        print(f"[{datetime.now().strftime('%H:%M:%S')}] STEP 5: HEALTH CHECK - {len(issues)} anomalie trovate [{summary}] [{elapsed:.1f}s]")
         print(f"{'='*60}")
 
-    # --- QUICK RUN ALL: INCLUDES INDIVIDUAL PLOTS ---
     def run_quick_all(self):
         def _run():
             t0 = datetime.now()
             print(f"\n{'#'*60}")
-            print(f"[{t0.strftime('%H:%M:%S')}] === PIPELINE STARTED ===")
+            print(f"[{t0.strftime('%H:%M:%S')}] === PIPELINE AUTOMATICA AVVIATA ===")
             steps = [
-                ("STEP 1: EXTRACT", self.exec_step1),
-                ("STEP 2: MERGE", self.exec_step2),
-                ("STEP 3: OVERVIEW", self.exec_step3),
-                ("STEP 4: INDIVIDUAL PLOTS", self.exec_step4),
+                ("FASE 1: ESTRAZIONE", self.exec_step1),
+                ("FASE 2: MERGE", self.exec_step2),
+                ("FASE 3: PANORAMICA", self.exec_step3),
+                ("FASE 4: GRAFICI INDIVIDUALI", self.exec_step4),
+                ("FASE 5: HEALTH CHECK", self.exec_step5)
             ]
             for name, fn in steps:
                 t1 = datetime.now()
                 try:
                     fn()
                     elapsed = (datetime.now() - t1).total_seconds()
-                    print(f"[{datetime.now().strftime('%H:%M:%S')}] {name} — DONE [{elapsed:.1f}s]")
+                    print(f"[{datetime.now().strftime('%H:%M:%S')}] {name} - COMPLETATO [{elapsed:.1f}s]")
                 except Exception as e:
                     elapsed = (datetime.now() - t1).total_seconds()
-                    print(f"[{datetime.now().strftime('%H:%M:%S')}] {name} — FAILED: {e} [{elapsed:.1f}s]")
+                    print(f"[{datetime.now().strftime('%H:%M:%S')}] {name} - ERRORE: {e} [{elapsed:.1f}s]")
                     break
             else:
-                print(f"[{datetime.now().strftime('%H:%M:%S')}] === PIPELINE FINISHED === [{(datetime.now()-t0).total_seconds():.1f}s]")
+                print(f"[{datetime.now().strftime('%H:%M:%S')}] === PIPELINE COMPLETATA CON SUCCESSO === [{(datetime.now()-t0).total_seconds():.1f}s]")
                 print(f"{'#'*60}")
             self.root.after(0, self.check_status)
         self.run_thread(_run)
 
     def show_health_results(self, issues):
         for r in self.tree.get_children(): self.tree.delete(r)
-
         type_prio = {"STUCK": 0, "HIGH WIND MODE": 1, "NO DATA": 2, "LOW ANGLE": 3, "COMM ERROR": 4, "SUDDEN JUMP": 5}
         issues.sort(key=lambda x: (type_prio.get(x["Type"], 9), x["NCU"], x["TCU"]))
-
-        counts = Counter((i["NCU"], i["TCU"]) for i in issues)
-        multi = {k for k, v in counts.items() if v > 1}
-        self.health_issues = {}
 
         type_tags = {
             "STUCK": "stuck", "HIGH WIND MODE": "wind", "NO DATA": "nodata",
             "COMM ERROR": "comm", "SUDDEN JUMP": "jump", "LOW ANGLE": "low"
         }
-
-        comm_errors = {}
+        self.health_issues = {}
         for issue in issues:
             key = (issue["NCU"], issue["TCU"])
             self.health_issues.setdefault(key, []).append(issue)
-            if issue["Type"] in ("COMM ERROR", "SUDDEN JUMP"):
-                comm_errors.setdefault(key, []).append(issue)
-            else:
-                tag = type_tags.get(issue["Type"], "low")
-                disp_type = TYPE_DISPLAY.get(issue["Type"], issue["Type"])
-                self.tree.insert("", "end", values=(issue["NCU"], issue["TCU"], disp_type, issue["Sev"], issue["Msg"]),
-                                 tags=(tag,))
+            tag = type_tags.get(issue["Type"], "low")
+            disp_type = TYPE_DISPLAY.get(issue["Type"], issue["Type"])
+            self.tree.insert("", "end", values=(issue["NCU"], issue["TCU"], disp_type, issue["Sev"], issue["Msg"]),
+                             tags=(tag,))
 
-        for (ncu, tcu), errs in sorted(comm_errors.items()):
-            types = sorted(set(e["Type"] for e in errs))
-            msg = f"COMM: {', '.join(types)} ({len(errs)} event(s))"
-            sev = max((e["Sev"] for e in errs), key=lambda s: {"Critical":0,"High":1,"Medium":2,"Low":3}.get(s,4))
-            self.tree.insert("", "end", values=(ncu, tcu, TYPE_DISPLAY.get("COMM ERROR", "COMM ERROR"), sev, msg), tags=("comm",))
-
-        self.dash_label.config(text=f"Health Check: {len(issues)} issues found ({len(multi)} trackers with multiple).")
+        self.dash_label.configure(text=f"Health Check: {len(issues)} anomalie rilevate.")
+        self.tabs.set("Diagnostica Impianto")
         self.check_status()
 
     def on_dash_double_click(self, event):
@@ -2163,6 +1896,16 @@ class TrackerSuiteApp:
             try: os.startfile(img_p)
             except Exception: pass
 
+    def export_health_csv(self):
+        if not self.health_issues:
+            messagebox.showinfo("Nessun Dato", "Nessuna anomalia presente da esportare.", parent=self.root)
+            return
+        path = filedialog.asksaveasfilename(defaultextension=".csv", filetypes=[("CSV", "*.csv")])
+        if not path: return
+        rows = [it for sub in self.health_issues.values() for it in sub]
+        pd.DataFrame(rows).to_csv(path, index=False)
+        print(f"Tabella anomalie esportata in: {path}")
+
     def run_pdf_full(self): self.run_thread(self.exec_pdf_full)
     def exec_pdf_full(self):
         t0 = datetime.now()
@@ -2171,15 +1914,10 @@ class TrackerSuiteApp:
         overview_dir = os.path.join(base, "04_Tracker_plots_angles", y, m, date)
         plots_dir = os.path.join(overview_dir, "each_tracker_plots")
         out_pdf = os.path.join(base, "05_Tracker_Report_PDF", y, m, f"Tracker_Report_{date}.pdf")
-        print(f"\n{'='*60}")
-        print(f"[{t0.strftime('%H:%M:%S')}] PDF FULL EXPORT — STARTED")
-        print(f"  Output: {out_pdf}")
-        print(f"{'='*60}")
+        print(f"\n{'='*60}\n[{t0.strftime('%H:%M:%S')}] PDF FULL EXPORT - AVVIATO\n  Output: {out_pdf}\n{'='*60}")
         msg = worker_generate_pdf_from_images(overview_dir, plots_dir, out_pdf, date)
         elapsed = (datetime.now() - t0).total_seconds()
-        print(f"[{datetime.now().strftime('%H:%M:%S')}] PDF FULL EXPORT — {msg} [{elapsed:.1f}s]")
-        print(f"{'='*60}")
-        self.root.after(0, self.check_status)
+        print(f"[{datetime.now().strftime('%H:%M:%S')}] PDF FULL EXPORT - {msg} [{elapsed:.1f}s]\n{'='*60}")
 
     def run_pdf_random(self): self.run_thread(self.exec_pdf_random)
     def exec_pdf_random(self):
@@ -2189,15 +1927,10 @@ class TrackerSuiteApp:
         csv_p = os.path.join(base, "03_Merged_files", y, m, f"{date}_1min_merged.csv")
         img_f = os.path.join(base, "04_Tracker_plots_angles", y, m, date, "each_tracker_plots")
         out_pdf = os.path.join(base, "05_Tracker_Report_PDF", y, m, f"Tracker_Sample_{date}.pdf")
-        print(f"\n{'='*60}")
-        print(f"[{t0.strftime('%H:%M:%S')}] PDF SAMPLE EXPORT — STARTED")
-        print(f"  Output: {out_pdf}")
-        print(f"{'='*60}")
+        print(f"\n{'='*60}\n[{t0.strftime('%H:%M:%S')}] PDF CAMPIONE - AVVIATO\n  Output: {out_pdf}\n{'='*60}")
         msg = worker_generate_random_pdf(csv_p, img_f, out_pdf, date)
         elapsed = (datetime.now() - t0).total_seconds()
-        print(f"[{datetime.now().strftime('%H:%M:%S')}] PDF SAMPLE EXPORT — {msg} [{elapsed:.1f}s]")
-        print(f"{'='*60}")
-        self.root.after(0, self.check_status)
+        print(f"[{datetime.now().strftime('%H:%M:%S')}] PDF CAMPIONE - {msg} [{elapsed:.1f}s]\n{'='*60}")
 
     def run_official_report(self): self.run_thread(self.exec_official_report)
     def exec_official_report(self):
@@ -2205,21 +1938,11 @@ class TrackerSuiteApp:
         base, date = self.folder_path.get(), self.date_val.get()
         y, m = date[:4], date[5:7]
         template = os.path.join(base, TEMPLATE_FILENAME)
-        ok, msg = self._check_template()
-        if not ok:
-            self._ui_error("Template Missing", msg)
-            print(f"[{datetime.now().strftime('%H:%M:%S')}] OFFICIAL REPORT: ABORTED — {msg}")
-            return
         out_docx = os.path.join(base, "05_Tracker_Report_PDF", y, m, f"{date} - Report Tracker.docx")
-        print(f"\n{'='*60}")
-        print(f"[{t0.strftime('%H:%M:%S')}] OFFICIAL DOCX REPORT — STARTED")
-        print(f"  Output: {out_docx}")
-        print(f"{'='*60}")
+        print(f"\n{'='*60}\n[{t0.strftime('%H:%M:%S')}] REPORT UFFICIALE DOCX - AVVIATO\n  Output: {out_docx}\n{'='*60}")
         msg = worker_generate_official_report(base, date, template, out_docx, sample_n=0)
         elapsed = (datetime.now() - t0).total_seconds()
-        print(f"[{datetime.now().strftime('%H:%M:%S')}] OFFICIAL DOCX REPORT — {msg} [{elapsed:.1f}s]")
-        print(f"{'='*60}")
-        self.root.after(0, self.check_status)
+        print(f"[{datetime.now().strftime('%H:%M:%S')}] REPORT UFFICIALE DOCX - {msg} [{elapsed:.1f}s]\n{'='*60}")
 
     def run_official_report_sample(self): self.run_thread(self.exec_official_report_sample)
     def exec_official_report_sample(self):
@@ -2227,112 +1950,31 @@ class TrackerSuiteApp:
         base, date = self.folder_path.get(), self.date_val.get()
         y, m = date[:4], date[5:7]
         template = os.path.join(base, TEMPLATE_FILENAME)
-        ok, msg = self._check_template()
-        if not ok:
-            self._ui_error("Template Missing", msg)
-            print(f"[{datetime.now().strftime('%H:%M:%S')}] SAMPLE REPORT: ABORTED — {msg}")
-            return
         out_docx = os.path.join(base, "05_Tracker_Report_PDF", y, m, f"{date} - Report Tracker SAMPLE.docx")
-        print(f"\n{'='*60}")
-        print(f"[{t0.strftime('%H:%M:%S')}] SAMPLE DOCX REPORT — STARTED")
-        print(f"  Output: {out_docx}")
-        print(f"{'='*60}")
+        print(f"\n{'='*60}\n[{t0.strftime('%H:%M:%S')}] DOCX CAMPIONE - AVVIATO\n  Output: {out_docx}\n{'='*60}")
         msg = worker_generate_official_report(base, date, template, out_docx, sample_n=5)
         elapsed = (datetime.now() - t0).total_seconds()
-        print(f"[{datetime.now().strftime('%H:%M:%S')}] SAMPLE DOCX REPORT — {msg} [{elapsed:.1f}s]")
-        print(f"{'='*60}")
-        self.root.after(0, self.check_status)
-
-    def export_health_csv(self):
-        if not self.health_issues:
-            return
-        path = filedialog.asksaveasfilename(defaultextension=".csv", filetypes=[("CSV", "*.csv")])
-        if not path: return
-        rows = [it for sub in self.health_issues.values() for it in sub]
-        pd.DataFrame(rows).to_csv(path, index=False)
-        print(f"Exported to {path}")
-
-    def open_calendar(self):
-        try:
-            y, m, d = int(self.var_year.get()), int(self.var_month.get()), int(self.var_day.get())
-        except ValueError:
-            now = datetime.now()
-            y, m, d = now.year, now.month, now.day
-
-        def on_pick(dt):
-            self.var_year.set(str(dt.year))
-            self.var_month.set(str(dt.month).zfill(2))
-            self.var_day.set(str(dt.day).zfill(2))
-
-        cal = CalendarPopup(self.root, y, m, d, on_pick)
-        cal.place(relx=0.2, rely=0.18)
-
-    def open_advanced(self):
-        AdvancedSettingsDialog(self.root, self)
-
-    def open_multiday(self):
-        MultiDayPlotDialog(self.root, self)
-
-    def browse(self):
-        d = filedialog.askdirectory()
-        if d: self.folder_path.set(d)
-
-    def run_thread(self, target):
-        threading.Thread(target=target, daemon=True).start()
-
-    # --- CENTRALIZED ERROR HANDLING ---
-    def _log_err(self, title, msg, exc=None):
-        ts = datetime.now().strftime('%H:%M:%S')
-        trace = f"\nTraceback: {exc}" if exc else ""
-        print(f"[{ts}] [ERROR] {title}: {msg}{trace}")
-
-    def _ui_error(self, title, msg):
-        self.root.after(0, lambda: messagebox.showerror(title, msg))
-
-    def _ui_warning(self, title, msg):
-        self.root.after(0, lambda: messagebox.showwarning(title, msg))
-
-    def _ui_info(self, title, msg):
-        self.root.after(0, lambda: messagebox.showinfo(title, msg))
-
-    def _ui_retry_cancel(self, title, msg):
-        """Show retry/cancel dialog; returns True for Retry, False for Cancel."""
-        return messagebox.askretrycancel(title, msg, parent=self.root)
+        print(f"[{datetime.now().strftime('%H:%M:%S')}] DOCX CAMPIONE - {msg} [{elapsed:.1f}s]\n{'='*60}")
 
     def _check_network(self):
         base = self.folder_path.get()
-        if not base:
-            return False, "Root folder not set."
-        if not os.path.isdir(base):
-            return False, "Network Storage Unreachable — Check VPN or network drive connection."
-        return True, ""
-
-    def _check_template(self):
-        base = self.folder_path.get()
-        if not base:
-            return False, "Root folder not set."
-        y, m = self.date_val.get()[:4], self.date_val.get()[5:7]
-        template_path = os.path.join(base, TEMPLATE_FILENAME)
-        if not os.path.isfile(template_path):
-            return False, f"Template Missing:\n{template_path}\n\nPlace the template file in the root folder."
+        if not base or not os.path.isdir(base):
+            return False, "Cartella di rete non raggiungibile. Verifica la connessione VPN o il percorso di rete."
         return True, ""
 
     def _check_write_perm(self, path):
         try:
             os.makedirs(path, exist_ok=True)
-            test_file = os.path.join(path, f"._write_test_{datetime.now().strftime('%H%M%S')}.tmp")
-            with open(test_file, "w") as f:
-                f.write("test")
+            test_file = os.path.join(path, f"._test_{datetime.now().strftime('%H%M%S')}.tmp")
+            with open(test_file, "w") as f: f.write("ok")
             os.remove(test_file)
             return True, ""
-        except PermissionError:
-            return False, f"Write Permission Denied:\n{path}\n\nFolder is read-only or locked by another process."
         except Exception as e:
-            return False, f"Cannot write to:\n{path}\n\nReason: {e}"
+            return False, f"Impossibile scrivere nella cartella:\n{path}\n\nErrore: {e}"
 
 
 if __name__ == "__main__":
     multiprocessing.freeze_support()
-    root = tk.Tk()
-    app = TrackerSuiteApp(root)
+    root = ctk.CTk()
+    app = ModernTrackerSuiteApp(root)
     root.mainloop()
