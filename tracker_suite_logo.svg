@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#0a1628"/>
+      <stop offset="100%" style="stop-color:#1a2a4a"/>
+    </linearGradient>
+    <linearGradient id="panel" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" style="stop-color:#ffd700"/>
+      <stop offset="100%" style="stop-color:#ff8c00"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Background -->
+  <rect width="200" height="200" rx="16" fill="url(#bg)"/>
+
+  <!-- Solar panel (top) -->
+  <g transform="translate(100, 52)">
+    <rect x="-22" y="-8" width="44" height="18" rx="2" fill="#1e3a5f" stroke="#ffd700" stroke-width="1.5"/>
+    <line x1="-22" y1="1" x2="22" y2="1" stroke="#ffd700" stroke-width="0.5" opacity="0.5"/>
+    <line x1="-22" y1="5" x2="22" y2="5" stroke="#ffd700" stroke-width="0.5" opacity="0.5"/>
+    <line x1="-12" y1="-8" x2="-12" y2="10" stroke="#ffd700" stroke-width="0.5" opacity="0.5"/>
+    <line x1="12" y1="-8" x2="12" y2="10" stroke="#ffd700" stroke-width="0.5" opacity="0.5"/>
+    <!-- Cells -->
+    <rect x="-20" y="-6" width="8" height="6" fill="#2563eb" opacity="0.6"/>
+    <rect x="-10" y="-6" width="8" height="6" fill="#dc2626" opacity="0.6"/>
+    <rect x="0" y="-6" width="8" height="6" fill="#22c55e" opacity="0.6"/>
+    <rect x="10" y="-6" width="8" height="6" fill="#eab308" opacity="0.6"/>
+    <!-- Frame -->
+    <rect x="-22" y="-8" width="44" height="18" rx="2" fill="none" stroke="#ffffff" stroke-width="0.8"/>
+  </g>
+
+  <!-- Tracker arm / mount -->
+  <g transform="translate(100, 60)">
+    <line x1="0" y1="10" x2="0" y2="30" stroke="#ffffff" stroke-width="2"/>
+    <line x1="-18" y1="30" x2="18" y2="30" stroke="#ffffff" stroke-width="1.5"/>
+    <circle cx="0" cy="30" r="3" fill="#ffd700"/>
+  </g>
+
+  <!-- Angle indicator arc -->
+  <g transform="translate(100, 60)">
+    <path d="M -8,38 A 20,20 0 0,1 8,38" fill="none" stroke="#00ff88" stroke-width="2"/>
+    <text x="22" y="42" font-family="'Courier New', monospace" font-size="8" fill="#00ff88">θ</text>
+  </g>
+
+  <!-- Engineering calculation signs (left side) -->
+  <g transform="translate(30, 90)" font-family="'Courier New', monospace" font-size="9" fill="#00d4ff">
+    <text x="0" y="0">Δθ = θ₂ − θ₁</text>
+    <text x="0" y="14">τ = F × r</text>
+    <text x="0" y="28">P = η × I × A</text>
+  </g>
+
+  <!-- Engineering calculation signs (right side) -->
+  <g transform="translate(130, 90)" font-family="'Courier New', monospace" font-size="8" fill="#ff6b6b" text-anchor="end">
+    <text x="0" y="0">ω = dθ/dt</text>
+    <text x="0" y="14">M = q × L²/8</text>
+  </g>
+
+  <!-- Color dots legend -->
+  <g transform="translate(85, 108)">
+    <circle cx="0" cy="0" r="3" fill="#22c55e"/>
+    <circle cx="12" cy="0" r="3" fill="#dc2626"/>
+    <circle cx="24" cy="0" r="3" fill="#2563eb"/>
+    <circle cx="36" cy="0" r="3" fill="#ffffff"/>
+    <circle cx="48" cy="0" r="3" fill="#eab308"/>
+  </g>
+
+  <!-- Text -->
+  <text x="100" y="135" text-anchor="middle" font-family="'Segoe UI', Arial, sans-serif" font-size="16" font-weight="700" fill="#ffffff">Tracker <tspan fill="#00ff88">Suite</tspan></text>
+  <text x="100" y="152" text-anchor="middle" font-family="'Segoe UI', Arial, sans-serif" font-size="7" fill="#00d4ff" letter-spacing="2">SCADA TRACKING SYSTEM</text>
+  <text x="100" y="165" text-anchor="middle" font-family="'Segoe UI', Arial, sans-serif" font-size="7" fill="#ffd700" letter-spacing="1">v2.13</text>
+
+  <!-- Accent line -->
+  <rect x="60" y="143" width="80" height="1.5" rx="1" fill="#ffd700"/>
+</svg>

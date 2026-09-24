@@ -1,88 +1,62 @@
-# Data folders - excluded due to large file sizes (2+ TB total)
+# ==============================================================================
+# SCADA Tracker Suite - .gitignore
+# ==============================================================================
+
+# Data folders (~2.1 TB total - strictly local storage, never for version control)
 01_Original_files/
 02_DownSampled_Files/
 03_Merged_files/
 04_Tracker_plots_angles/
 05_Tracker_Report_PDF/
+example_data/
 
-# Compiled executables
+# Archives and binaries
+.old/
 *.exe
-*.pkg
+*.bin
+*.dll
+*.so
 
-# PyInstaller build artifacts
+# Build & packaging outputs
 build/
 dist/
 *.spec
 
-# Python cache
+# Python runtime & caches
 __pycache__/
-*.pyc
-*.pyo
-*.pyd
-.Python
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+pip-log.txt
+pip-delete-this-directory.txt
 
-# Data file types
-*.csv
-*.xlsx
-*.xls
-*.png
-*.jpg
-*.jpeg
-*.pdf
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
 
-# Allow documentation images in docs/ folder
-!docs/
-!docs/*.png
-!docs/*.jpg
-
-# Office documents
-*.docx
-*.doc
-*.pptx
-*.ppt
-
-# Credentials and secrets
-credentials.txt
-*credentials*
-*.env
-.env*
-
-# Logs
+# Temporary and scratch files
+scratch/
+.tmp/
+temp/
 *.log
-*.txt
 
-# Legacy and archived code - not part of active codebase
-.Test_old_code/
-.test_data/
+# Sensitive information & credentials
+.env
+*.key
+*.pem
+credentials*.json
 
-# Non-automation utility and debug files in auto-downloader
-00_Auto_Downloader/capture_assets.py
-00_Auto_Downloader/configuration_file.py
-00_Auto_Downloader/debug_*.py
-00_Auto_Downloader/test_*.py
-
-# Debug screenshots and automation assets (contain screen captures)
-00_Auto_Downloader/debug_screenshots/
-00_Auto_Downloader/assets/
-
-# Windows system files
-Thumbs.db
-desktop.ini
-$RECYCLE.BIN/
-
-# IDE and editor files
+# IDE & Editor artifacts
 .vscode/
 .idea/
 *.swp
 *.swo
+*~
 
-# Jupyter notebooks (output cells can contain large data)
-*.ipynb
-
-# PowerShell scripts (site-specific automation)
-*.ps1
-
-# Temporary files
-*.tmp
-*.bak
-~$*
+# Operating system files
+.DS_Store
+Thumbs.db
+Desktop.ini

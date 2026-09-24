@@ -142,7 +142,7 @@ def worker_plot_file(args):
             ax.text(0.02, 0.02, stats, transform=ax.transAxes, fontsize=9,
                     bbox=dict(boxstyle="round,pad=0.3", facecolor='white', alpha=0.8, edgecolor='#cccccc'))
         fig.tight_layout()
-        fig.savefig(out_path, dpi=300)
+        fig.savefig(out_path, dpi=600)
         plt.close(fig)
         del df, target, actual
         return "OK"
@@ -207,7 +207,7 @@ def worker_overview_analysis(input_csv, output_dir, date_str, threshold=28.0):
             ax.set_ylabel("Angle (deg)")
             ax.legend(loc="upper right", fontsize=8)
             fig.tight_layout()
-            fig.savefig(fname, dpi=600)
+            fig.savefig(fname, dpi=1800)
             plt.close(fig)
             plt.clf()
 
@@ -353,7 +353,7 @@ def worker_generate_pdf_from_images(overview_dir, plots_dir, output_pdf, date_st
                     fig, ax = plt.subplots(figsize=(15.5, 11.2))
                     ax.imshow(img)
                     ax.axis('off')
-                    pdf.savefig(fig, orientation='landscape', bbox_inches='tight', dpi=150)
+                    pdf.savefig(fig, orientation='landscape', bbox_inches='tight', dpi=1800)
                     plt.close(fig)
                     del img
 
@@ -377,7 +377,7 @@ def worker_generate_pdf_from_images(overview_dir, plots_dir, output_pdf, date_st
                     fig, ax = plt.subplots(figsize=(10, 6))
                     ax.imshow(img)
                     ax.axis('off')
-                    pdf.savefig(fig, bbox_inches='tight', dpi=150)
+                    pdf.savefig(fig, bbox_inches='tight', dpi=600)
                     plt.close(fig)
                     del img
                 except Exception as e:
@@ -415,7 +415,7 @@ def worker_generate_random_pdf(csv_path, img_folder, output_pdf, date_str):
                     fig, ax = plt.subplots(figsize=(15.5, 11.2))
                     ax.imshow(img)
                     ax.axis('off')
-                    pdf.savefig(fig, orientation='landscape', bbox_inches='tight', dpi=150)
+                    pdf.savefig(fig, orientation='landscape', bbox_inches='tight', dpi=1800)
                     plt.close(fig)
                     del img
 
@@ -450,7 +450,7 @@ def worker_generate_random_pdf(csv_path, img_folder, output_pdf, date_str):
                         ax.set_ylabel("Angle (deg)")
                         ax.grid(True, alpha=0.3)
                         ax.legend(loc="upper right")
-                    pdf.savefig(fig, dpi=150, bbox_inches='tight')
+                    pdf.savefig(fig, dpi=600, bbox_inches='tight')
                     plt.close(fig)
 
                 del ncu_data
@@ -1793,7 +1793,7 @@ class TrackerSuiteApp:
                         img = mpimg.imread(ip)
                         fig, ax = plt.subplots(figsize=(15.5, 11.2))
                         ax.imshow(img); ax.axis('off')
-                        pdf.savefig(fig, orientation='landscape', bbox_inches='tight', dpi=150)
+pdf.savefig(fig, orientation='landscape', bbox_inches='tight', dpi=1800)
                         plt.close(fig); del img
                 for (ncu, tcu), g in df.groupby(["NCU", "TCU"]):
                     t = g[g["TC"] == 4].sort_values("Timestamp")
@@ -1802,7 +1802,7 @@ class TrackerSuiteApp:
                     if not t.empty: ax.plot(t["Timestamp"], t["Valore"], label="Target", color="royalblue", lw=1)
                     if not a.empty: ax.plot(a["Timestamp"], a["Valore"], label="Actual", color="tomato", lw=1)
                     ax.set_title(f"NCU {ncu} - TCU {tcu}"); ax.grid(True, alpha=0.3); ax.legend()
-                    pdf.savefig(fig, dpi=100); plt.close(fig)
+                    pdf.savefig(fig, dpi=600); plt.close(fig)
             del df
             gc.collect()
             msg = f"PDF (data-based) saved to:\n{out_pdf}"
