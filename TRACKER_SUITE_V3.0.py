@@ -6,6 +6,7 @@ import threading, multiprocessing
 from concurrent.futures import ProcessPoolExecutor, as_completed
 import sys, time, gc
 from datetime import datetime, timedelta
+import calendar
 from collections import Counter
 
 try:
@@ -252,6 +253,10 @@ def worker_plot_file(args):
     matplotlib.use('Agg')
     ncu, tcu, data_dict, out_path = args
     try:
+        # Reuse existing image if already processed and present on disk
+        if os.path.isfile(out_path) and os.path.getsize(out_path) > 1024:
+            return {"status": "ok", "worker": "plot", "msg": "Exists", "traceback": ""}
+
         df = pd.DataFrame(data_dict)
         df["Timestamp"] = pd.to_datetime(df["Timestamp"])
         target = df[df["TC"] == 4].sort_values("Timestamp")
@@ -261,16 +266,16 @@ def worker_plot_file(args):
                     "traceback": "No data for plot"}
         fig, ax = plt.subplots(figsize=(10, 6))
         if not target.empty:
-            ax.plot(target["Timestamp"], target["Valore"], label="Target", color="#2563EB", lw=1.2)
+            ax.plot(target["Timestamp"], target["Valore"], label="Target", color="#4F86F7", lw=1.1)
         if not actual.empty:
-            ax.plot(actual["Timestamp"], actual["Valore"], label="Actual", color="#DC2626", lw=1.2)
-        ax.set_title(f"Tracker {int(tcu)} - NCU {int(ncu)} - TCU {int(tcu)}", fontsize=11, fontweight="bold")
+            ax.plot(actual["Timestamp"], actual["Valore"], label="Actual", color="#FA6256", lw=1.1)
+        ax.set_title(f"TX_{int(ncu)}_{int(tcu)} - NCU {int(ncu)} - TCU {int(tcu)}", fontsize=11, fontweight="bold")
         ax.set_ylabel("Angle (deg)", fontsize=10)
         ax.set_ylim(20, 160)
         ax.grid(True, alpha=0.3)
         ax.legend(loc="upper right", fontsize=9)
         if not actual.empty:
-            stats = f"Min: {actual['Valore'].min():.1f}\u00b0 | Max: {actual['Valore'].max():.1f}\u00b0 | Avg: {actual['Valore'].mean():.1f}\u00b0"
+            stats = f"Min: {actual['Valore'].min():.1f}  Max: {actual['Valore'].max():.1f}  Avg: {actual['Valore'].mean():.1f}"
             ax.text(0.02, 0.02, stats, transform=ax.transAxes, fontsize=9,
                     verticalalignment='bottom',
                     bbox=dict(boxstyle="round,pad=0.3", facecolor='white', alpha=0.85, edgecolor='#cccccc'))
@@ -291,6 +296,7 @@ def worker_overview_analysis(input_csv, output_dir, date_str, threshold=28.0):
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
+    from matplotlib.lines import Line2D
     try:
         print(f"[OVERVIEW] Processing overview for {date_str}...", flush=True)
         os.makedirs(output_dir, exist_ok=True)
@@ -325,11 +331,25 @@ def worker_overview_analysis(input_csv, output_dir, date_str, threshold=28.0):
                     part = df_n[df_n["TCU"] == tcu].sort_values("Timestamp")
                     ax.plot(part["Timestamp"], part["Valore"], color=cmap(color_val), lw=0.9, alpha=0.85)
 
-            ax.axhline(threshold, color="#DC2626", linestyle="--", lw=1.0, label=f"Threshold {threshold}\u00b0")
+            # Explicit legend explaining NCU colors (no threshold line on image)
+            if len(ncus) > 1:
+                legend_elements = [
+                    Line2D([0], [0], color=plt.cm.Blues(0.75), lw=2.5, label="NCU 1 (Tracker 1-120)"),
+                    Line2D([0], [0], color=plt.cm.Greens(0.75), lw=2.5, label="NCU 2 (Tracker 1-120)"),
+                    Line2D([0], [0], color=plt.cm.Reds(0.75), lw=2.5, label="NCU 3 (Tracker 1-130)")
+                ]
+                ax.legend(handles=legend_elements, loc="upper right", fontsize=9, framealpha=0.9, facecolor="#ffffff", edgecolor="#cbd5e1")
+            else:
+                ncu_num = ncus[0]
+                cmap = colors.get(ncu_num, plt.cm.Blues)
+                legend_elements = [
+                    Line2D([0], [0], color=cmap(0.75), lw=2.5, label=f"NCU {ncu_num} Tracce TCU")
+                ]
+                ax.legend(handles=legend_elements, loc="upper right", fontsize=9, framealpha=0.9, facecolor="#ffffff", edgecolor="#cbd5e1")
+
             ax.set_title(title, fontsize=12, fontweight="bold")
             ax.set_ylabel("Angle (deg)", fontsize=10)
             ax.grid(True, alpha=0.3)
-            ax.legend(loc="upper right", fontsize=8)
             fig.tight_layout()
             fig.savefig(fname, dpi=600)
             plt.close(fig)
@@ -862,6 +882,58 @@ def check_missing_hours(base, date_str):
 # ==============================================================================
 
 
+def validate_merged_file(csv_path, expected_date):
+    """
+    Verifica che il file CSV unito esista, abbia le colonne necessarie e contenga
+    la data attesa. Supporta sia YYYY-MM-DD che DD/MM/YYYY.
+    """
+    if not os.path.isfile(csv_path):
+        return False, "MERGE FILE NOT FOUND", "File unita merged non trovato"
+    fname = os.path.basename(csv_path)
+    m = re.search(r"(\d{4}-\d{2}-\d{2})", fname)
+    file_date = m.group(1) if m else ""
+    try:
+        with open(csv_path, "r", encoding="utf-8", errors="ignore") as f:
+            first = f.readline().strip()
+            second = f.readline().strip()
+        sep = ";" if ";" in first else ","
+        parts = [p.strip() for p in first.split(sep)]
+        if len(parts) < 6:
+            return False, f"INVALID FORMAT: {fname}", "Formato non valido"
+        
+        ts_idx = -1
+        for idx, col in enumerate(parts):
+            if col.lower() == "timestamp":
+                ts_idx = idx
+                break
+        
+        if ts_idx != -1 and second:
+            data_parts = [p.strip() for p in second.split(sep)]
+            if len(data_parts) > ts_idx:
+                timestamp = data_parts[ts_idx]
+            else:
+                timestamp = ""
+        else:
+            timestamp = parts[-1]
+            
+        data_date = ""
+        if timestamp:
+            m_date = re.search(r"(\d{4}-\d{2}-\d{2})", timestamp)
+            if m_date:
+                data_date = m_date.group(1)
+            else:
+                m_it = re.search(r"(\d{2})/(\d{2})/(\d{4})", timestamp)
+                if m_it:
+                    data_date = f"{m_it.group(3)}-{m_it.group(2)}-{m_it.group(1)}"
+
+        target_date = expected_date or file_date
+        if target_date and data_date and target_date != data_date:
+            return False, f"DATE MISMATCH: {target_date} vs {data_date}", "Data non corrispondente"
+        return True, "VALID", "VALIDO"
+    except Exception as e:
+        return False, f"READ ERROR: {e}", "Errore lettura"
+
+
 # ==============================================================================
 # MODERN CUSTOMTKINTER GUI REDESIGN
 # ==============================================================================
@@ -871,11 +943,33 @@ ctk.set_appearance_mode("dark")
 ctk.set_default_color_theme("blue")
 
 class ModernCalendarPopup(ctk.CTkToplevel):
+    CLR_BG = "#0B0F17"
+    CLR_CARD = "#1E293B"
+    CLR_PRIMARY = "#2563EB"
+    CLR_PRIMARY_HV = "#1D4ED8"
+    CLR_TEXT = "#F8FAFC"
+    CLR_TEXT_MUTED = "#94A3B8"
+
+    MONTH_NAMES = [
+        "Gennaio", "Febbraio", "Marzo", "Aprile", "Maggio", "Giugno",
+        "Luglio", "Agosto", "Settembre", "Ottobre", "Novembre", "Dicembre"
+    ]
+    DAY_NAMES = ["Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"]
+
     def __init__(self, parent, initial_year, initial_month, initial_day, callback):
         super().__init__(parent)
         self.title("Seleziona Data")
         self.callback = callback
-        w, h = 340, 360
+        
+        try:
+            self.year = int(initial_year)
+            self.month = int(initial_month)
+            self.selected_day = int(initial_day)
+        except Exception:
+            today = datetime.now()
+            self.year, self.month, self.selected_day = today.year, today.month, today.day
+        
+        w, h = 330, 390
         try:
             parent.update_idletasks()
             px = parent.winfo_rootx() + max(0, (parent.winfo_width() - w) // 2)
@@ -886,43 +980,149 @@ class ModernCalendarPopup(ctk.CTkToplevel):
         self.geometry(f"{w}x{h}+{px}+{py}")
         self.resizable(False, False)
         self.transient(parent)
-        self.configure(fg_color="#0F172A")
+        self.configure(fg_color=self.CLR_BG)
 
-        hdr = ctk.CTkFrame(self, fg_color="#1E293B", corner_radius=8)
-        hdr.pack(fill="x", padx=12, pady=(12, 8))
-        ctk.CTkLabel(hdr, text="Selettore Data", font=ctk.CTkFont(size=14, weight="bold"), text_color="#F8FAFC").pack(pady=8)
+        # Header with Month / Year Navigation
+        hdr = ctk.CTkFrame(self, fg_color=self.CLR_CARD, corner_radius=10)
+        hdr.pack(fill="x", padx=12, pady=(12, 6))
 
-        body = ctk.CTkFrame(self, fg_color="#1E293B", corner_radius=8)
-        body.pack(fill="both", expand=True, padx=12, pady=4)
+        ctk.CTkButton(hdr, text="<<", width=28, height=28, fg_color="#334155", hover_color="#475569",
+                      command=self._prev_year).pack(side="left", padx=(8, 2), pady=6)
+        ctk.CTkButton(hdr, text="<", width=28, height=28, fg_color="#334155", hover_color="#475569",
+                      command=self._prev_month).pack(side="left", padx=(0, 6), pady=6)
 
-        if HAS_TKCALENDAR:
-            cal = TkCalendar(
-                body, selectmode="day",
-                year=initial_year, month=initial_month, day=initial_day,
-                background="#2563EB", foreground="#ffffff",
-                selectbackground="#10B981", selectforeground="#ffffff",
-                headersbackground="#0F172A", headersforeground="#94A3B8",
-                normalbackground="#1E293B", normalforeground="#F8FAFC",
-                weekendbackground="#182234", weekendforeground="#38BDF8",
-                othermonthbackground="#0B0F17", othermonthforeground="#475569",
-                disabledforeground="#475569", bordercolor="#334155",
-                font=("Segoe UI", 9), showweeknumbers=False, cursor="hand2"
-            )
-            cal.pack(padx=8, pady=8)
-            btn_box = ctk.CTkFrame(body, fg_color="transparent")
-            btn_box.pack(fill="x", padx=8, pady=(0, 8))
-            ctk.CTkButton(btn_box, text="Annulla", fg_color="#334155", hover_color="#475569", width=80, height=28,
-                          command=self.destroy).pack(side="right", padx=(6, 0))
-            ctk.CTkButton(btn_box, text="Conferma", fg_color="#2563EB", hover_color="#1D4ED8", width=90, height=28,
-                          font=ctk.CTkFont(weight="bold"), command=lambda: self._select(cal)).pack(side="right")
-        else:
-            ctk.CTkLabel(body, text="tkcalendar non installato.\nInserisci data manualmente.",
-                         text_color="#94A3B8", font=ctk.CTkFont(size=11)).pack(pady=40)
+        self.lbl_month_year = ctk.CTkLabel(hdr, text="", font=ctk.CTkFont(size=14, weight="bold"),
+                                           text_color=self.CLR_TEXT)
+        self.lbl_month_year.pack(side="left", expand=True, pady=6)
 
+        ctk.CTkButton(hdr, text=">", width=28, height=28, fg_color="#334155", hover_color="#475569",
+                      command=self._next_month).pack(side="right", padx=(2, 8), pady=6)
+        ctk.CTkButton(hdr, text=">>", width=28, height=28, fg_color="#334155", hover_color="#475569",
+                      command=self._next_year).pack(side="right", padx=(6, 0), pady=6)
+
+        # Calendar Body
+        self.body_frame = ctk.CTkFrame(self, fg_color=self.CLR_CARD, corner_radius=10)
+        self.body_frame.pack(fill="both", expand=True, padx=12, pady=6)
+
+        # Days of week header
+        dow_frame = ctk.CTkFrame(self.body_frame, fg_color="transparent")
+        dow_frame.pack(fill="x", padx=6, pady=(8, 4))
+        for d in self.DAY_NAMES:
+            color = "#38BDF8" if d in ["Sab", "Dom"] else self.CLR_TEXT_MUTED
+            ctk.CTkLabel(dow_frame, text=d, font=ctk.CTkFont(size=11, weight="bold"),
+                         text_color=color, width=40).pack(side="left", expand=True)
+
+        # Days grid container
+        self.grid_container = ctk.CTkFrame(self.body_frame, fg_color="transparent")
+        self.grid_container.pack(fill="both", expand=True, padx=6, pady=(0, 8))
+
+        # Bottom Action Bar
+        action_bar = ctk.CTkFrame(self, fg_color="transparent")
+        action_bar.pack(fill="x", padx=12, pady=(4, 12))
+
+        ctk.CTkButton(action_bar, text="Oggi", width=65, height=30, fg_color="#1E293B",
+                      border_width=1, border_color="#334155", hover_color="#334155",
+                      command=self._set_today).pack(side="left")
+
+        ctk.CTkButton(action_bar, text="Annulla", width=75, height=30, fg_color="#334155",
+                      hover_color="#475569", command=self.destroy).pack(side="right", padx=(6, 0))
+
+        ctk.CTkButton(action_bar, text="Conferma", width=85, height=30, fg_color=self.CLR_PRIMARY,
+                      hover_color=self.CLR_PRIMARY_HV, font=ctk.CTkFont(weight="bold"),
+                      command=self._confirm).pack(side="right")
+
+        self._render_calendar()
         self.grab_set()
 
-    def _select(self, cal):
-        self.callback(cal.selection_get())
+    def _render_calendar(self):
+        for widget in self.grid_container.winfo_children():
+            widget.destroy()
+
+        month_name = self.MONTH_NAMES[self.month - 1]
+        self.lbl_month_year.configure(text=f"{month_name} {self.year}")
+
+        today = datetime.now()
+        cal = calendar.monthcalendar(self.year, self.month)
+
+        for r_idx, week in enumerate(cal):
+            row_frame = ctk.CTkFrame(self.grid_container, fg_color="transparent")
+            row_frame.pack(fill="x", pady=1)
+            for c_idx, day in enumerate(week):
+                if day == 0:
+                    ctk.CTkLabel(row_frame, text="", width=38, height=30).pack(side="left", expand=True, padx=1)
+                else:
+                    is_selected = (day == self.selected_day)
+                    is_today = (self.year == today.year and self.month == today.month and day == today.day)
+                    
+                    if is_selected:
+                        btn_fg = self.CLR_PRIMARY
+                        txt_color = "#FFFFFF"
+                        font = ctk.CTkFont(size=11, weight="bold")
+                    elif is_today:
+                        btn_fg = "#0F172A"
+                        txt_color = "#38BDF8"
+                        font = ctk.CTkFont(size=11, weight="bold")
+                    else:
+                        btn_fg = "transparent"
+                        txt_color = self.CLR_TEXT
+                        font = ctk.CTkFont(size=11)
+
+                    btn = ctk.CTkButton(
+                        row_frame, text=str(day), width=38, height=30, corner_radius=6,
+                        fg_color=btn_fg, hover_color="#334155" if not is_selected else self.CLR_PRIMARY_HV,
+                        text_color=txt_color, font=font,
+                        command=lambda d=day: self._on_day_click(d)
+                    )
+                    btn.pack(side="left", expand=True, padx=1)
+
+    def _on_day_click(self, day):
+        self.selected_day = day
+        self._render_calendar()
+
+    def _prev_month(self):
+        if self.month == 1:
+            self.month = 12
+            self.year -= 1
+        else:
+            self.month -= 1
+        self._clamp_day()
+        self._render_calendar()
+
+    def _next_month(self):
+        if self.month == 12:
+            self.month = 1
+            self.year += 1
+        else:
+            self.month += 1
+        self._clamp_day()
+        self._render_calendar()
+
+    def _prev_year(self):
+        self.year -= 1
+        self._clamp_day()
+        self._render_calendar()
+
+    def _next_year(self):
+        self.year += 1
+        self._clamp_day()
+        self._render_calendar()
+
+    def _clamp_day(self):
+        max_d = calendar.monthrange(self.year, self.month)[1]
+        if self.selected_day > max_d:
+            self.selected_day = max_d
+
+    def _set_today(self):
+        now = datetime.now()
+        self.year = now.year
+        self.month = now.month
+        self.selected_day = now.day
+        self._render_calendar()
+
+    def _confirm(self):
+        date_str = f"{self.year:04d}-{self.month:02d}-{self.selected_day:02d}"
+        if self.callback:
+            self.callback(date_str)
         self.destroy()
 
 
@@ -937,7 +1137,7 @@ class ModernMultiDayPlotDialog(ctk.CTkToplevel):
     def __init__(self, parent, app):
         super().__init__(parent)
         self.title("Analisi Multi-giorno Tracker")
-        w, h = 600, 680
+        w, h = 600, 620
         try:
             parent.update_idletasks()
             px = parent.winfo_rootx() + max(0, (parent.winfo_width() - w) // 2)
@@ -946,12 +1146,12 @@ class ModernMultiDayPlotDialog(ctk.CTkToplevel):
             px = max(0, (self.winfo_screenwidth() - w) // 2)
             py = max(0, (self.winfo_screenheight() - h) // 2)
         self.geometry(f"{w}x{h}+{px}+{py}")
-        self.minsize(580, 640)
+        self.minsize(580, 580)
         self.transient(parent)
         self.configure(fg_color=self.CLR_BG)
         self.app = app
 
-        # Header Card
+        # 1. Header Card
         hdr = ctk.CTkFrame(self, fg_color=self.CLR_CARD, corner_radius=12)
         hdr.pack(fill="x", padx=16, pady=(16, 8))
         ctk.CTkLabel(hdr, text="Analisi Multi-giorno Tracker", font=ctk.CTkFont(size=16, weight="bold"),
@@ -959,7 +1159,7 @@ class ModernMultiDayPlotDialog(ctk.CTkToplevel):
         ctk.CTkLabel(hdr, text="Genera panoramiche e trend multi-date per intero impianto o singoli tracker",
                      font=ctk.CTkFont(size=12), text_color=self.CLR_TEXT_MUTED).pack(anchor="w", padx=16, pady=(0, 12))
 
-        # Date Range Card
+        # 2. Date Range Card with Calendar Popups
         range_card = ctk.CTkFrame(self, fg_color=self.CLR_CARD, corner_radius=12)
         range_card.pack(fill="x", padx=16, pady=6)
         ctk.CTkLabel(range_card, text="INTERVALLO DATE", font=ctk.CTkFont(size=11, weight="bold"),
@@ -968,23 +1168,31 @@ class ModernMultiDayPlotDialog(ctk.CTkToplevel):
         dates_row = ctk.CTkFrame(range_card, fg_color="transparent")
         dates_row.pack(fill="x", padx=16, pady=(0, 12))
 
-        # Start Date
+        # Start Date column with Calendar button
         col1 = ctk.CTkFrame(dates_row, fg_color="transparent")
         col1.pack(side="left", fill="x", expand=True, padx=(0, 8))
         ctk.CTkLabel(col1, text="Data Inizio:", font=ctk.CTkFont(size=12), text_color=self.CLR_TEXT).pack(anchor="w", pady=(0, 2))
-        self.start_entry = ctk.CTkEntry(col1, height=32, corner_radius=8, fg_color="#0F172A", border_color="#334155")
+        c1_box = ctk.CTkFrame(col1, fg_color="transparent")
+        c1_box.pack(fill="x")
+        self.start_entry = ctk.CTkEntry(c1_box, height=32, corner_radius=8, fg_color="#0F172A", border_color="#334155")
         self.start_entry.insert(0, app.date_val.get())
-        self.start_entry.pack(fill="x")
+        self.start_entry.pack(side="left", fill="x", expand=True, padx=(0, 6))
+        ctk.CTkButton(c1_box, text="📅", width=36, height=32, corner_radius=8, fg_color="#334155",
+                      hover_color="#475569", command=self._pick_start_date).pack(side="left")
 
-        # End Date
+        # End Date column with Calendar button
         col2 = ctk.CTkFrame(dates_row, fg_color="transparent")
         col2.pack(side="left", fill="x", expand=True, padx=(8, 0))
         ctk.CTkLabel(col2, text="Data Fine:", font=ctk.CTkFont(size=12), text_color=self.CLR_TEXT).pack(anchor="w", pady=(0, 2))
-        self.end_entry = ctk.CTkEntry(col2, height=32, corner_radius=8, fg_color="#0F172A", border_color="#334155")
+        c2_box = ctk.CTkFrame(col2, fg_color="transparent")
+        c2_box.pack(fill="x")
+        self.end_entry = ctk.CTkEntry(c2_box, height=32, corner_radius=8, fg_color="#0F172A", border_color="#334155")
         self.end_entry.insert(0, app.date_val.get())
-        self.end_entry.pack(fill="x")
+        self.end_entry.pack(side="left", fill="x", expand=True, padx=(0, 6))
+        ctk.CTkButton(c2_box, text="📅", width=36, height=32, corner_radius=8, fg_color="#334155",
+                      hover_color="#475569", command=self._pick_end_date).pack(side="left")
 
-        # Mode Selection Card
+        # 3. Mode Selection Card
         mode_card = ctk.CTkFrame(self, fg_color=self.CLR_CARD, corner_radius=12)
         mode_card.pack(fill="x", padx=16, pady=6)
         ctk.CTkLabel(mode_card, text="MODALITA SELEZIONE", font=ctk.CTkFont(size=11, weight="bold"),
@@ -997,9 +1205,12 @@ class ModernMultiDayPlotDialog(ctk.CTkToplevel):
         mode_seg.set("Panoramica NCU")
         mode_seg.pack(fill="x", padx=16, pady=(0, 12))
 
-        # NCU Selector Panel
-        self.ncu_panel = ctk.CTkFrame(self, fg_color=self.CLR_CARD, corner_radius=12)
-        self.ncu_panel.pack(fill="x", padx=16, pady=6)
+        # 4. STATIC DEDICATED SELECTION CONTAINER (Packed BEFORE Action Card!)
+        self.selection_container = ctk.CTkFrame(self, fg_color="transparent")
+        self.selection_container.pack(fill="x", padx=16, pady=6)
+
+        # NCU Panel
+        self.ncu_panel = ctk.CTkFrame(self.selection_container, fg_color=self.CLR_CARD, corner_radius=12)
         ctk.CTkLabel(self.ncu_panel, text="SELEZIONA NCU", font=ctk.CTkFont(size=11, weight="bold"),
                      text_color=self.CLR_TEXT_MUTED).pack(anchor="w", padx=16, pady=(12, 6))
 
@@ -1017,9 +1228,10 @@ class ModernMultiDayPlotDialog(ctk.CTkToplevel):
                                  checkbox_height=20, checkbox_width=20, corner_radius=6,
                                  fg_color=self.CLR_PRIMARY, hover_color=self.CLR_PRIMARY_HV)
             cb.pack(side="left", padx=10)
+        self.ncu_panel.pack(fill="x")
 
-        # TCU Selector Panel (initially hidden)
-        self.tcu_panel = ctk.CTkFrame(self, fg_color=self.CLR_CARD, corner_radius=12)
+        # TCU Panel (Initially unmapped, packed in selection_container)
+        self.tcu_panel = ctk.CTkFrame(self.selection_container, fg_color=self.CLR_CARD, corner_radius=12)
         ctk.CTkLabel(self.tcu_panel, text="SELEZIONA TRACKER TCU", font=ctk.CTkFont(size=11, weight="bold"),
                      text_color=self.CLR_TEXT_MUTED).pack(anchor="w", padx=16, pady=(12, 6))
         self.tcu_combo = ctk.CTkComboBox(self.tcu_panel, values=[f"TCU {i}" for i in range(1, 371)],
@@ -1027,7 +1239,7 @@ class ModernMultiDayPlotDialog(ctk.CTkToplevel):
         self.tcu_combo.set("TCU 1")
         self.tcu_combo.pack(fill="x", padx=16, pady=(0, 14))
 
-        # Status & Action Bar
+        # 5. Status & Action Bar (Guaranteed to be BELOW TCU selection)
         action_card = ctk.CTkFrame(self, fg_color=self.CLR_CARD, corner_radius=12)
         action_card.pack(fill="x", padx=16, pady=(6, 16))
 
@@ -1047,19 +1259,64 @@ class ModernMultiDayPlotDialog(ctk.CTkToplevel):
 
         self.grab_set()
 
+    def _pick_start_date(self):
+        cur = self.start_entry.get().strip()
+        try:
+            dt = datetime.strptime(cur, "%Y-%m-%d")
+            y, m, d = dt.year, dt.month, dt.day
+        except Exception:
+            today = datetime.now()
+            y, m, d = today.year, today.month, today.day
+
+        def _on_start_picked(date_str):
+            self.start_entry.delete(0, "end")
+            self.start_entry.insert(0, date_str)
+
+        ModernCalendarPopup(self, y, m, d, _on_start_picked)
+
+    def _pick_end_date(self):
+        cur = self.end_entry.get().strip()
+        try:
+            dt = datetime.strptime(cur, "%Y-%m-%d")
+            y, m, d = dt.year, dt.month, dt.day
+        except Exception:
+            today = datetime.now()
+            y, m, d = today.year, today.month, today.day
+
+        def _on_end_picked(date_str):
+            self.end_entry.delete(0, "end")
+            self.end_entry.insert(0, date_str)
+
+        ModernCalendarPopup(self, y, m, d, _on_end_picked)
+
     def _on_mode_change(self, choice):
         if choice == "Panoramica NCU":
             self.mode_var.set("ncu")
             self.tcu_panel.pack_forget()
-            self.ncu_panel.pack(fill="x", padx=16, pady=6)
+            self.ncu_panel.pack(fill="x")
         else:
             self.mode_var.set("tcu")
             self.ncu_panel.pack_forget()
-            self.tcu_panel.pack(fill="x", padx=16, pady=6)
+            self.tcu_panel.pack(fill="x")
 
     def _start(self):
         start = self.start_entry.get().strip()
         end = self.end_entry.get().strip()
+        
+        # Date validation: start <= end
+        try:
+            d_start = datetime.strptime(start, "%Y-%m-%d")
+            d_end = datetime.strptime(end, "%Y-%m-%d")
+        except ValueError:
+            self.status_lbl.configure(text="Formato date non valido (YYYY-MM-DD).", text_color="#EF4444")
+            messagebox.showerror("Errore Data", "Formato date non valido. Utilizzare il formato YYYY-MM-DD.", parent=self)
+            return
+
+        if d_start > d_end:
+            self.status_lbl.configure(text="Errore: Data Inizio deve essere <= Data Fine!", text_color="#EF4444")
+            messagebox.showerror("Intervallo Non Valido", f"La Data Inizio ({start}) non puo essere successiva alla Data Fine ({end}).", parent=self)
+            return
+
         base = self.app.folder_path.get()
         out_dir = os.path.join(base, "04_Tracker_plots_angles", "multiday", f"{start}_to_{end}")
 
@@ -1358,15 +1615,16 @@ class ModernTrackerSuiteApp:
         self._build_console_tab(tab_log)
 
     def _build_pipeline_tab(self, parent):
-        scroll = ctk.CTkScrollableFrame(parent, fg_color="transparent")
-        scroll.pack(fill="both", expand=True, padx=4, pady=4)
+        # We use a standard frame (not scrollable) so everything fits comfortably on-screen
+        tab_box = ctk.CTkFrame(parent, fg_color="transparent")
+        tab_box.pack(fill="both", expand=True, padx=8, pady=8)
 
-        # HERO BANNER: ONE CLICK RUN ALL
-        hero = ctk.CTkFrame(scroll, fg_color="#0F172A", corner_radius=12, border_width=1, border_color=self.CLR_PRIMARY)
-        hero.pack(fill="x", pady=(0, 10))
+        # 1. HERO BANNER: ONE CLICK RUN ALL
+        hero = ctk.CTkFrame(tab_box, fg_color="#0F172A", corner_radius=12, border_width=1, border_color=self.CLR_PRIMARY)
+        hero.pack(fill="x", pady=(0, 6))
 
         h_in = ctk.CTkFrame(hero, fg_color="transparent")
-        h_in.pack(fill="x", padx=16, pady=14)
+        h_in.pack(fill="x", padx=16, pady=10)
 
         h_txt = ctk.CTkFrame(h_in, fg_color="transparent")
         h_txt.pack(side="left", fill="y")
@@ -1375,57 +1633,70 @@ class ModernTrackerSuiteApp:
         ctk.CTkLabel(h_txt, text="Elabora sequenzialmente: Estrazione -> Merge In-Memory -> Panoramica NCU -> 370 Grafici",
                      font=ctk.CTkFont(size=11), text_color=self.CLR_TEXT_MUTED).pack(anchor="w", pady=(2, 0))
 
-        self.btn_quick = ctk.CTkButton(h_in, text="AVVIA TUTTA LA PIPELINE ->", height=42, width=230,
+        self.btn_quick = ctk.CTkButton(h_in, text="AVVIA TUTTA LA PIPELINE ->", height=38, width=220,
                                        corner_radius=8, font=ctk.CTkFont(size=13, weight="bold"),
                                        fg_color=self.CLR_PRIMARY, hover_color=self.CLR_PRIMARY_HV,
                                        command=self.run_quick_all)
         self.btn_quick.pack(side="right")
 
-        # Progress bar
-        self.progress_bar = ctk.CTkProgressBar(scroll, height=12, corner_radius=6, progress_color=self.CLR_PRIMARY)
+        # 2. Progress Bar
+        self.progress_bar = ctk.CTkProgressBar(tab_box, height=10, corner_radius=5, progress_color=self.CLR_PRIMARY)
         self.progress_bar.set(0)
-        self.progress_bar.pack(fill="x", pady=(0, 12))
+        self.progress_bar.pack(fill="x", pady=(0, 8))
 
-        # 5 PIPELINE STAGE CARDS
+        # 3. COMPACT MANUAL STAGES PANEL (Height ~175px total, fits on screen without scroll!)
+        stages_card = ctk.CTkFrame(tab_box, fg_color="#182234", corner_radius=10, border_width=1, border_color="#26354A")
+        stages_card.pack(fill="x", pady=4)
+
+        # Header
+        stg_hdr = ctk.CTkFrame(stages_card, fg_color="transparent")
+        stg_hdr.pack(fill="x", padx=14, pady=(8, 4))
+        ctk.CTkLabel(stg_hdr, text="FASI ESECUTIVE MANUALI (Avanzate / Singole Fasi)",
+                     font=ctk.CTkFont(size=11, weight="bold"), text_color=self.CLR_TEXT_MUTED).pack(side="left")
+        ctk.CTkLabel(stg_hdr, text="Per esecuzione manuale selettiva o riesecuzione singola fase",
+                     font=ctk.CTkFont(size=10), text_color="#64748B").pack(side="right")
+
         stages = [
-            ("step1", "FASE 1: ESTRAZIONE DATI", "Estrae gli angoli target/actual dai file grezzi (01_Original_files) con stream buffer 16MB.", self.run_step1),
-            ("step2", "FASE 2: MERGE & DOWNSAMPLE", "Unisce i dati a 1-minuto con filtraggio avanzato degli errori di comunicazione.", self.run_step2),
-            ("step3", "FASE 3: PANORAMICA MULTI-NCU", "Genera i grafici d\'insieme ad alto contrasto per tutte le NCU ed esporta eventi sotto soglia.", self.run_step3),
-            ("step4", "FASE 4: GRAFICI INDIVIDUALI", "Genera in parallelo le immagini PNG ad alta risoluzione per tutti i 370 tracker TCU.", self.run_step4),
-            ("step5", "FASE 5: DIAGNOSTICA HEALTH CHECK", "Audit completo anomalie: stalli solari (31.7 deg), modalita vento ed errori di telemetria.", self.run_step5),
+            ("step1", "FASE 1: ESTRAZIONE DATI", "Stream buffer 16MB da file grezzi", self.run_step1),
+            ("step2", "FASE 2: MERGE & DOWNSAMPLE", "Unione 1-minuto con filtraggio errori com.", self.run_step2),
+            ("step3", "FASE 3: PANORAMICA MULTI-NCU", "Grafici d'insieme NCU 1,2,3 e ALL", self.run_step3),
+            ("step4", "FASE 4: GRAFICI INDIVIDUALI", "Plot parallelo per 370 tracker TCU", self.run_step4),
+            ("step5", "FASE 5: DIAGNOSTICA HEALTH CHECK", "Audit stalli 31.7°, vento ed anomalie", self.run_step5),
         ]
 
-        for code, title, desc, cmd in stages:
-            card = ctk.CTkFrame(scroll, fg_color="#182234", corner_radius=10, border_width=1, border_color="#26354A")
-            card.pack(fill="x", pady=4)
+        for code, title, sub, cmd in stages:
+            row = ctk.CTkFrame(stages_card, fg_color="transparent", height=30)
+            row.pack(fill="x", padx=14, pady=2)
 
-            cin = ctk.CTkFrame(card, fg_color="transparent")
-            cin.pack(fill="x", padx=14, pady=10)
+            left_box = ctk.CTkFrame(row, fg_color="transparent")
+            left_box.pack(side="left", fill="y")
+            ctk.CTkLabel(left_box, text=title, font=ctk.CTkFont(size=11, weight="bold"),
+                         text_color=self.CLR_TEXT).pack(side="left")
+            ctk.CTkLabel(left_box, text=f"  —  {sub}", font=ctk.CTkFont(size=10),
+                         text_color=self.CLR_TEXT_MUTED).pack(side="left")
 
-            ctxt = ctk.CTkFrame(cin, fg_color="transparent")
-            ctxt.pack(side="left", fill="y")
-            ctk.CTkLabel(ctxt, text=title, font=ctk.CTkFont(size=12, weight="bold"), text_color=self.CLR_TEXT).pack(anchor="w")
-            ctk.CTkLabel(ctxt, text=desc, font=ctk.CTkFont(size=11), text_color=self.CLR_TEXT_MUTED).pack(anchor="w", pady=(2, 0))
+            right_box = ctk.CTkFrame(row, fg_color="transparent")
+            right_box.pack(side="right", fill="y")
 
-            cright = ctk.CTkFrame(cin, fg_color="transparent")
-            cright.pack(side="right", fill="y")
-
-            badge = ctk.CTkLabel(cright, text="DA ESEGUIRE", font=ctk.CTkFont(size=11, weight="bold"),
-                                 text_color=self.CLR_TEXT_MUTED, width=90)
-            badge.pack(side="left", padx=(0, 10))
+            badge = ctk.CTkLabel(right_box, text="DA ESEGUIRE", font=ctk.CTkFont(size=10, weight="bold"),
+                                 text_color=self.CLR_TEXT_MUTED, width=85)
+            badge.pack(side="left", padx=(0, 8))
             self._status_badges[code] = badge
 
-            btn = ctk.CTkButton(cright, text="Esegui", width=85, height=30, corner_radius=6,
-                                fg_color="#334155", hover_color="#475569", command=cmd)
+            btn = ctk.CTkButton(right_box, text="Esegui", width=70, height=24, corner_radius=6,
+                                font=ctk.CTkFont(size=11), fg_color="#334155", hover_color="#475569", command=cmd)
             btn.pack(side="left")
 
-        # REPORT GENERATION CARD
-        rep_card = ctk.CTkFrame(scroll, fg_color="#182234", corner_radius=10, border_width=1, border_color="#26354A")
-        rep_card.pack(fill="x", pady=(10, 4))
-        r_in = ctk.CTkFrame(rep_card, fg_color="transparent")
-        r_in.pack(fill="x", padx=14, pady=12)
+        # Bottom space inside stages_card
+        ctk.CTkFrame(stages_card, fg_color="transparent", height=4).pack()
 
-        ctk.CTkLabel(r_in, text="REPORTISTICA E DOCUMENTI DI USCITA", font=ctk.CTkFont(size=12, weight="bold"),
+        # 4. REPORT GENERATION CARD (Fits completely on screen!)
+        rep_card = ctk.CTkFrame(tab_box, fg_color="#182234", corner_radius=10, border_width=1, border_color="#26354A")
+        rep_card.pack(fill="x", pady=6)
+        r_in = ctk.CTkFrame(rep_card, fg_color="transparent")
+        r_in.pack(fill="x", padx=14, pady=10)
+
+        ctk.CTkLabel(r_in, text="REPORTISTICA E DOCUMENTI DI USCITA", font=ctk.CTkFont(size=11, weight="bold"),
                      text_color=self.CLR_TEXT).pack(anchor="w", pady=(0, 8))
 
         r_btns = ctk.CTkFrame(r_in, fg_color="transparent")
@@ -1438,6 +1709,7 @@ class ModernTrackerSuiteApp:
                       height=32, corner_radius=6, command=self.run_official_report).pack(side="left", fill="x", expand=True, padx=4)
         ctk.CTkButton(r_btns, text="DOCX Campione", fg_color="#334155", hover_color="#475569",
                       height=32, corner_radius=6, command=self.run_official_report_sample).pack(side="left", fill="x", expand=True, padx=(4, 0))
+
 
     def _build_dashboard_tab(self, parent):
         top_bar = ctk.CTkFrame(parent, fg_color="#0F172A", corner_radius=10)
@@ -1533,21 +1805,11 @@ class ModernTrackerSuiteApp:
         self.var_month.set(str(y.month).zfill(2))
         self.var_day.set(str(y.day).zfill(2))
 
-    def open_calendar(self):
-        try:
-            y = int(self.var_year.get())
-            m = int(self.var_month.get())
-            d = int(self.var_day.get())
-        except ValueError:
-            now = datetime.now()
-            y, m, d = now.year, now.month, now.day
-
-        def on_pick(dt):
-            self.var_year.set(str(dt.year))
-            self.var_month.set(str(dt.month).zfill(2))
-            self.var_day.set(str(dt.day).zfill(2))
-
-        ModernCalendarPopup(self.root, y, m, d, on_pick)
+    def browse(self):
+        d = filedialog.askdirectory(initialdir=self.folder_path.get())
+        if d:
+            self.folder_path.set(d)
+            self._on_date_or_root_changed()
 
     def open_advanced(self):
         ModernAdvancedSettingsDialog(self.root, self)
@@ -1555,12 +1817,25 @@ class ModernTrackerSuiteApp:
     def open_multiday(self):
         ModernMultiDayPlotDialog(self.root, self)
 
-    def browse(self):
-        d = filedialog.askdirectory(initialdir=self.folder_path.get())
-        if d: self.folder_path.set(d)
+    def open_calendar(self):
+        try:
+            y = int(self.var_year.get())
+            m = int(self.var_month.get())
+            d = int(self.var_day.get())
+        except Exception:
+            today = datetime.now()
+            y, m, d = today.year, today.month, today.day
 
-    def run_thread(self, target):
-        threading.Thread(target=target, daemon=True).start()
+        def _on_picked(date_str):
+            parts = date_str.split("-")
+            if len(parts) == 3:
+                self.var_year.set(parts[0])
+                self.var_month.set(parts[1])
+                self.var_day.set(parts[2])
+                self.update_date_str()
+                self.check_status()
+
+        ModernCalendarPopup(self.root, y, m, d, _on_picked)
 
     def check_status(self):
         base, date = self.folder_path.get(), self.date_val.get()
