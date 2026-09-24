@@ -6,6 +6,18 @@ import pandas as pd
 import threading, multiprocessing
 from concurrent.futures import ProcessPoolExecutor, as_completed
 import sys, time, gc
+
+# PyInstaller / Windowed mode stream protection (prevents NoneType write crashes)
+if sys.stdout is None:
+    class DummyStream:
+        def write(self, s): pass
+        def flush(self): pass
+    sys.stdout = DummyStream()
+if sys.stderr is None:
+    class DummyStream:
+        def write(self, s): pass
+        def flush(self): pass
+    sys.stderr = DummyStream()
 from datetime import datetime, timedelta
 import calendar
 from collections import Counter
@@ -89,17 +101,52 @@ def get_sun_times(date_obj, lat=37.7717, lon=12.6304):
 # TOOLTIP HELPER
 # ==============================================================================
 
+def get_resource_path(relative_path):
+    """
+    Trova il percorso assoluto della risorsa, compatibile con script Python
+    e con bundle eseguibile PyInstaller (onefile / MEIPASS o cartella locale/rete).
+    """
+    candidates = []
+    if hasattr(sys, '_MEIPASS'):
+        candidates.append(os.path.join(sys._MEIPASS, relative_path))
+    if getattr(sys, 'frozen', False):
+        candidates.append(os.path.join(os.path.dirname(sys.executable), relative_path))
+    if '__file__' in globals():
+        candidates.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), relative_path))
+    candidates.append(os.path.join(r'//S01/get/2025.01 Mazara 01 A2A/03 - REPORT/Report/09 Testing/07 - Tracker Suite', relative_path))
+    candidates.append(os.path.abspath(relative_path))
+    for p in candidates:
+        if os.path.exists(p):
+            return p
+    return candidates[0] if candidates else relative_path
+
+
 class ToolTip:
+    """
+    Standard CustomTkinter & Tkinter tooltip annotation helper.
+    Attaches to both parent container and child canvas/label for smooth hover effects.
+    """
     def __init__(self, widget, text):
         self.widget = widget
         self.text = text
         self.tip = None
         self._id = None
-        widget.bind("<Enter>", self._on_enter)
-        widget.bind("<Leave>", self._on_leave)
+
+        targets = [widget]
+        if hasattr(widget, "_canvas") and widget._canvas:
+            targets.append(widget._canvas)
+        if hasattr(widget, "_text_label") and widget._text_label:
+            targets.append(widget._text_label)
+
+        for t in targets:
+            t.bind("<Enter>", self._on_enter, add="+")
+            t.bind("<Leave>", self._on_leave, add="+")
+            t.bind("<Button-1>", self._on_leave, add="+")
 
     def _on_enter(self, event=None):
-        self._id = self.widget.after(400, self._show)
+        if self._id:
+            self.widget.after_cancel(self._id)
+        self._id = self.widget.after(300, self._show)
 
     def _on_leave(self, event=None):
         if self._id:
@@ -110,20 +157,28 @@ class ToolTip:
     def _show(self):
         if self.tip or not self.text:
             return
-        x = self.widget.winfo_pointerx() + 12
-        y = self.widget.winfo_pointery() + 12
+        x = self.widget.winfo_pointerx() + 10
+        y = self.widget.winfo_pointery() + 18
         self.tip = tk.Toplevel(self.widget)
         self.tip.wm_overrideredirect(True)
         self.tip.wm_geometry(f"+{x}+{y}")
-        lbl = tk.Label(self.tip, text=self.text, bg="#1E293B", fg="#F8FAFC",
-                       font=("Segoe UI", 8), padx=8, pady=4,
-                       highlightbackground="#334155", highlightthickness=1,
-                       relief="solid")
+        try:
+            self.tip.attributes("-topmost", True)
+        except Exception:
+            pass
+
+        lbl = tk.Label(self.tip, text=self.text, bg="#0F172A", fg="#F8FAFC",
+                       font=("Segoe UI", 9), padx=10, pady=5,
+                       highlightbackground="#38BDF8", highlightthickness=1,
+                       relief="flat", justify="left")
         lbl.pack()
 
     def _hide(self):
         if self.tip:
-            self.tip.destroy()
+            try:
+                self.tip.destroy()
+            except Exception:
+                pass
             self.tip = None
 
 def worker_extract(args):
@@ -1018,19 +1073,36 @@ class ModernCalendarPopup(ctk.CTkToplevel):
         hdr = ctk.CTkFrame(self, fg_color=self.CLR_CARD, corner_radius=10)
         hdr.pack(fill="x", padx=12, pady=(12, 6))
 
-        ctk.CTkButton(hdr, text="<<", width=28, height=28, fg_color="#334155", hover_color="#475569",
-                      command=self._prev_year).pack(side="left", padx=(8, 2), pady=6)
-        ctk.CTkButton(hdr, text="<", width=28, height=28, fg_color="#334155", hover_color="#475569",
-                      command=self._prev_month).pack(side="left", padx=(0, 6), pady=6)
+        ico_path = get_resource_path(os.path.join("assets", "tracker_suite_logo.ico"))
+        if os.path.isfile(ico_path):
+            try:
+                self.iconbitmap(ico_path)
+            except Exception:
+                pass
+
+        b_py = ctk.CTkButton(hdr, text="<<", width=28, height=28, fg_color="#334155", hover_color="#475569",
+                             command=self._prev_year)
+        b_py.pack(side="left", padx=(8, 2), pady=6)
+        ToolTip(b_py, "Anno precedente")
+
+        b_pm = ctk.CTkButton(hdr, text="<", width=28, height=28, fg_color="#334155", hover_color="#475569",
+                             command=self._prev_month)
+        b_pm.pack(side="left", padx=(0, 6), pady=6)
+        ToolTip(b_pm, "Mese precedente")
 
         self.lbl_month_year = ctk.CTkLabel(hdr, text="", font=ctk.CTkFont(size=14, weight="bold"),
                                            text_color=self.CLR_TEXT)
         self.lbl_month_year.pack(side="left", expand=True, pady=6)
 
-        ctk.CTkButton(hdr, text=">", width=28, height=28, fg_color="#334155", hover_color="#475569",
-                      command=self._next_month).pack(side="right", padx=(2, 8), pady=6)
-        ctk.CTkButton(hdr, text=">>", width=28, height=28, fg_color="#334155", hover_color="#475569",
-                      command=self._next_year).pack(side="right", padx=(6, 0), pady=6)
+        b_ny = ctk.CTkButton(hdr, text=">>", width=28, height=28, fg_color="#334155", hover_color="#475569",
+                             command=self._next_year)
+        b_ny.pack(side="right", padx=(6, 0), pady=6)
+        ToolTip(b_ny, "Anno successivo")
+
+        b_nm = ctk.CTkButton(hdr, text=">", width=28, height=28, fg_color="#334155", hover_color="#475569",
+                             command=self._next_month)
+        b_nm.pack(side="right", padx=(2, 8), pady=6)
+        ToolTip(b_nm, "Mese successivo")
 
         # Calendar Body
         self.body_frame = ctk.CTkFrame(self, fg_color=self.CLR_CARD, corner_radius=10)
@@ -1052,16 +1124,22 @@ class ModernCalendarPopup(ctk.CTkToplevel):
         action_bar = ctk.CTkFrame(self, fg_color="transparent")
         action_bar.pack(fill="x", padx=12, pady=(4, 12))
 
-        ctk.CTkButton(action_bar, text="Oggi", width=65, height=30, fg_color="#1E293B",
-                      border_width=1, border_color="#334155", hover_color="#334155",
-                      command=self._set_today).pack(side="left")
+        b_today = ctk.CTkButton(action_bar, text="Oggi", width=65, height=30, fg_color="#1E293B",
+                                border_width=1, border_color="#334155", hover_color="#334155",
+                                command=self._set_today)
+        b_today.pack(side="left")
+        ToolTip(b_today, "Seleziona la data odierna")
 
-        ctk.CTkButton(action_bar, text="Annulla", width=75, height=30, fg_color="#334155",
-                      hover_color="#475569", command=self.destroy).pack(side="right", padx=(6, 0))
+        b_cancel = ctk.CTkButton(action_bar, text="Annulla", width=75, height=30, fg_color="#334155",
+                                 hover_color="#475569", command=self.destroy)
+        b_cancel.pack(side="right", padx=(6, 0))
+        ToolTip(b_cancel, "Chiudi senza salvare")
 
-        ctk.CTkButton(action_bar, text="Conferma", width=85, height=30, fg_color=self.CLR_PRIMARY,
-                      hover_color=self.CLR_PRIMARY_HV, font=ctk.CTkFont(weight="bold"),
-                      command=self._confirm).pack(side="right")
+        b_conf = ctk.CTkButton(action_bar, text="Conferma", width=85, height=30, fg_color=self.CLR_PRIMARY,
+                               hover_color=self.CLR_PRIMARY_HV, font=ctk.CTkFont(weight="bold"),
+                               command=self._confirm)
+        b_conf.pack(side="right")
+        ToolTip(b_conf, "Conferma la data selezionata")
 
         self._render_calendar()
         self.grab_set()
@@ -1209,8 +1287,17 @@ class ModernMultiDayPlotDialog(ctk.CTkToplevel):
         self.start_entry = ctk.CTkEntry(c1_box, height=32, corner_radius=8, fg_color="#0F172A", border_color="#334155")
         self.start_entry.insert(0, app.date_val.get())
         self.start_entry.pack(side="left", fill="x", expand=True, padx=(0, 6))
-        ctk.CTkButton(c1_box, text="📅", width=36, height=32, corner_radius=8, fg_color="#334155",
-                      hover_color="#475569", command=self._pick_start_date).pack(side="left")
+        ico_path = get_resource_path(os.path.join("assets", "tracker_suite_logo.ico"))
+        if os.path.isfile(ico_path):
+            try:
+                self.iconbitmap(ico_path)
+            except Exception:
+                pass
+
+        btn_c1 = ctk.CTkButton(c1_box, text="📅", width=36, height=32, corner_radius=8, fg_color="#334155",
+                               hover_color="#475569", command=self._pick_start_date)
+        btn_c1.pack(side="left")
+        ToolTip(btn_c1, "Seleziona la data di inizio dal calendario")
 
         # End Date column with Calendar button
         col2 = ctk.CTkFrame(dates_row, fg_color="transparent")
@@ -1221,8 +1308,10 @@ class ModernMultiDayPlotDialog(ctk.CTkToplevel):
         self.end_entry = ctk.CTkEntry(c2_box, height=32, corner_radius=8, fg_color="#0F172A", border_color="#334155")
         self.end_entry.insert(0, app.date_val.get())
         self.end_entry.pack(side="left", fill="x", expand=True, padx=(0, 6))
-        ctk.CTkButton(c2_box, text="📅", width=36, height=32, corner_radius=8, fg_color="#334155",
-                      hover_color="#475569", command=self._pick_end_date).pack(side="left")
+        btn_c2 = ctk.CTkButton(c2_box, text="📅", width=36, height=32, corner_radius=8, fg_color="#334155",
+                               hover_color="#475569", command=self._pick_end_date)
+        btn_c2.pack(side="left")
+        ToolTip(btn_c2, "Seleziona la data di fine dal calendario")
 
         # 3. Mode Selection Card
         mode_card = ctk.CTkFrame(self, fg_color=self.CLR_CARD, corner_radius=12)
@@ -1285,9 +1374,12 @@ class ModernMultiDayPlotDialog(ctk.CTkToplevel):
                                      font=ctk.CTkFont(size=13, weight="bold"), fg_color=self.CLR_PRIMARY,
                                      hover_color=self.CLR_PRIMARY_HV, command=self._start)
         self.run_btn.pack(side="left", fill="x", expand=True, padx=(0, 6))
+        ToolTip(self.run_btn, "Avvia l'elaborazione multi-giorno in parallelo e genera i grafici di trend")
 
-        ctk.CTkButton(btn_row, text="Chiudi", height=38, corner_radius=8, fg_color="#334155",
-                      hover_color="#475569", width=90, command=self.destroy).pack(side="left")
+        btn_close_m = ctk.CTkButton(btn_row, text="Chiudi", height=38, corner_radius=8, fg_color="#334155",
+                                    hover_color="#475569", width=90, command=self.destroy)
+        btn_close_m.pack(side="left")
+        ToolTip(btn_close_m, "Chiude la finestra di analisi multi-giorno")
 
         self.grab_set()
 
@@ -1433,8 +1525,18 @@ class ModernAdvancedSettingsDialog(ctk.CTkToplevel):
         tab_hr = tabview.add("Verifica Ore")
         ctk.CTkLabel(tab_hr, text="CONTROLLO ORE MANCANTI", font=ctk.CTkFont(size=11, weight="bold"),
                      text_color="#94A3B8").pack(anchor="w", padx=12, pady=(12, 6))
-        ctk.CTkButton(tab_hr, text="Esegui Verifica File Orari", fg_color="#334155", hover_color="#475569",
-                      height=32, corner_radius=8, command=self._run_hour_check).pack(anchor="w", padx=12, pady=4)
+        ico_path = get_resource_path(os.path.join("assets", "tracker_suite_logo.ico"))
+        if os.path.isfile(ico_path):
+            try:
+                self.iconbitmap(ico_path)
+            except Exception:
+                pass
+
+        b_hr = ctk.CTkButton(tab_hr, text="Esegui Verifica File Orari", fg_color="#334155", hover_color="#475569",
+                            height=32, corner_radius=8, command=self._run_hour_check)
+        b_hr.pack(anchor="w", padx=12, pady=4)
+        ToolTip(b_hr, "Scansiona la presenza dei 24 file orari grezzi nella cartella SCADA per la data attiva")
+
         self.hr_text = ctk.CTkTextbox(tab_hr, height=120, corner_radius=8, fg_color="#0F172A", border_color="#334155",
                                      font=ctk.CTkFont(family="Consolas", size=11))
         self.hr_text.pack(fill="both", expand=True, padx=12, pady=8)
@@ -1442,10 +1544,15 @@ class ModernAdvancedSettingsDialog(ctk.CTkToplevel):
         # Action Buttons
         btn_bar = ctk.CTkFrame(self, fg_color="transparent")
         btn_bar.pack(fill="x", padx=16, pady=(0, 16))
-        ctk.CTkButton(btn_bar, text="Salva e Applica", fg_color="#2563EB", hover_color="#1D4ED8",
-                      font=ctk.CTkFont(weight="bold"), height=36, corner_radius=8, command=self._save).pack(side="right", padx=(6, 0))
-        ctk.CTkButton(btn_bar, text="Annulla", fg_color="#334155", hover_color="#475569",
-                      height=36, corner_radius=8, command=self.destroy).pack(side="right")
+        b_save_s = ctk.CTkButton(btn_bar, text="Salva e Applica", fg_color="#2563EB", hover_color="#1D4ED8",
+                                 font=ctk.CTkFont(weight="bold"), height=36, corner_radius=8, command=self._save)
+        b_save_s.pack(side="right", padx=(6, 0))
+        ToolTip(b_save_s, "Salva le nuove soglie di tolleranza e applicale all'elaborazione")
+
+        b_cancel_s = ctk.CTkButton(btn_bar, text="Annulla", fg_color="#334155", hover_color="#475569",
+                                   height=36, corner_radius=8, command=self.destroy)
+        b_cancel_s.pack(side="right")
+        ToolTip(b_cancel_s, "Chiude le impostazioni senza applicare modifiche")
 
         self.grab_set()
 
@@ -1475,12 +1582,18 @@ class ModernTextRedirector:
         except Exception:
             pass
         if self.terminal:
-            self.terminal.write(s)
-            self.terminal.flush()
+            try:
+                self.terminal.write(s)
+                self.terminal.flush()
+            except Exception:
+                pass
 
     def flush(self):
         if self.terminal:
-            self.terminal.flush()
+            try:
+                self.terminal.flush()
+            except Exception:
+                pass
 
 
 class ModernTrackerSuiteApp:
@@ -1522,6 +1635,25 @@ class ModernTrackerSuiteApp:
         self.core_options = list(quartile_map.values())
         self.cpu_cores = q75
         self.default_core_str = quartile_map[q75]
+
+        # Load App Logo and set Windows Icon
+        self.logo_image = None
+        logo_ico = get_resource_path(os.path.join("assets", "tracker_suite_logo.ico"))
+        logo_png = get_resource_path(os.path.join("assets", "tracker_suite_logo.png"))
+
+        if os.path.isfile(logo_ico):
+            try:
+                self.root.iconbitmap(logo_ico)
+            except Exception:
+                pass
+
+        if os.path.isfile(logo_png):
+            try:
+                from PIL import Image
+                pil_logo = Image.open(logo_png)
+                self.logo_image = ctk.CTkImage(light_image=pil_logo, dark_image=pil_logo, size=(32, 32))
+            except Exception:
+                pass
 
         self.folder_path = tk.StringVar(value=DEFAULT_ROOT)
         self.date_val = tk.StringVar()
@@ -1567,6 +1699,10 @@ class ModernTrackerSuiteApp:
 
         left_brand = ctk.CTkFrame(hdr_frame, fg_color="transparent")
         left_brand.pack(side="left", padx=16, fill="y")
+
+        if self.logo_image:
+            ctk.CTkLabel(left_brand, text="", image=self.logo_image).pack(side="left", padx=(0, 10))
+
         ctk.CTkLabel(left_brand, text="GET TRACKER SUITE", font=ctk.CTkFont(size=18, weight="bold"),
                      text_color=self.CLR_TEXT).pack(side="left", padx=(0, 8))
 
@@ -1588,16 +1724,19 @@ class ModernTrackerSuiteApp:
                                            command=self._on_core_changed)
         self.core_menu.set(self.default_core_str)
         self.core_menu.pack(side="left", padx=(0, 12))
+        ToolTip(self.core_menu, "Seleziona la percentuale di core CPU logici da dedicare ai calcoli paralleli")
 
         self.net_badge = ctk.CTkLabel(right_ctrls, text="● Rete Connessa", font=ctk.CTkFont(size=11, weight="bold"),
                                       text_color=self.CLR_SUCCESS)
         self.net_badge.pack(side="left", padx=(0, 10))
+        ToolTip(self.net_badge, "Stato connettività verso la cartella condivisa di rete SMB")
 
         self.btn_guide = ctk.CTkButton(right_ctrls, text="📖 Guida Utente", width=115, height=28, corner_radius=8,
                                        fg_color="#1E293B", border_width=1, border_color="#334155", hover_color="#334155",
                                        font=ctk.CTkFont(size=11, weight="bold"),
                                        command=self.open_user_guide)
         self.btn_guide.pack(side="left")
+        ToolTip(self.btn_guide, "Apre la Guida Utente interattiva in HTML nel browser predefinito")
 
         # 2. WORKSPACE CONFIGURATION CARD
         cfg_card = ctk.CTkFrame(self.root, fg_color=self.CLR_CARD, corner_radius=12)
@@ -1611,8 +1750,10 @@ class ModernTrackerSuiteApp:
         e_path = ctk.CTkEntry(r1, textvariable=self.folder_path, height=32, corner_radius=8,
                               fg_color="#0F172A", border_color=self.CLR_CARD_BORDER, font=ctk.CTkFont(size=11))
         e_path.pack(side="left", fill="x", expand=True, padx=(4, 8))
-        ctk.CTkButton(r1, text="Sfoglia...", width=95, height=32, corner_radius=8, fg_color="#334155",
-                      hover_color="#475569", command=self.browse).pack(side="left")
+        btn_browse = ctk.CTkButton(r1, text="Sfoglia...", width=95, height=32, corner_radius=8, fg_color="#334155",
+                                  hover_color="#475569", command=self.browse)
+        btn_browse.pack(side="left")
+        ToolTip(btn_browse, "Seleziona la cartella principale del progetto contenente i dati SCADA")
 
         # Row 2: Date Selector & Quick Actions
         r2 = ctk.CTkFrame(cfg_card, fg_color="transparent")
@@ -1631,27 +1772,40 @@ class ModernTrackerSuiteApp:
         ctk.CTkEntry(date_box, textvariable=self.var_day, width=32, height=30, border_width=0,
                      fg_color="transparent", justify="center", font=ctk.CTkFont(family="Consolas", size=12)).pack(side="left", padx=2)
 
-        ctk.CTkButton(r2, text="Calendario", width=85, height=32, corner_radius=8, fg_color="#334155",
-                      hover_color="#475569", command=self.open_calendar).pack(side="left", padx=(0, 6))
+        btn_cal = ctk.CTkButton(r2, text="Calendario", width=85, height=32, corner_radius=8, fg_color="#334155",
+                                hover_color="#475569", command=self.open_calendar)
+        btn_cal.pack(side="left", padx=(0, 6))
+        ToolTip(btn_cal, "Apre il calendario grafico per selezionare rapidamente la data d'analisi")
 
-        ctk.CTkButton(r2, text="Ieri", width=50, height=32, corner_radius=8, fg_color="#1E293B",
-                      border_width=1, border_color=self.CLR_CARD_BORDER, hover_color="#334155",
-                      command=self._set_yesterday).pack(side="left", padx=(0, 6))
+        btn_yest = ctk.CTkButton(r2, text="Ieri", width=50, height=32, corner_radius=8, fg_color="#1E293B",
+                                 border_width=1, border_color=self.CLR_CARD_BORDER, hover_color="#334155",
+                                 command=self._set_yesterday)
+        btn_yest.pack(side="left", padx=(0, 6))
+        ToolTip(btn_yest, "Imposta la data al giorno precedente")
 
-        ctk.CTkButton(r2, text="Oggi", width=50, height=32, corner_radius=8, fg_color="#1E293B",
-                      border_width=1, border_color=self.CLR_CARD_BORDER, hover_color="#334155",
-                      command=self._set_today).pack(side="left", padx=(0, 8))
+        btn_today = ctk.CTkButton(r2, text="Oggi", width=50, height=32, corner_radius=8, fg_color="#1E293B",
+                                  border_width=1, border_color=self.CLR_CARD_BORDER, hover_color="#334155",
+                                  command=self._set_today)
+        btn_today.pack(side="left", padx=(0, 8))
+        ToolTip(btn_today, "Imposta la data al giorno odierno")
 
-        ctk.CTkButton(r2, text="Aggiorna Stato", width=105, height=32, corner_radius=8, fg_color="#1E293B",
-                      border_width=1, border_color=self.CLR_CARD_BORDER, hover_color="#334155",
-                      command=self.check_status).pack(side="left")
+        btn_check = ctk.CTkButton(r2, text="Aggiorna Stato", width=105, height=32, corner_radius=8, fg_color="#1E293B",
+                                  border_width=1, border_color=self.CLR_CARD_BORDER, hover_color="#334155",
+                                  command=self.check_status)
+        btn_check.pack(side="left")
+        ToolTip(btn_check, "Scansiona le cartelle su disco e aggiorna i badge di stato delle 5 fasi")
 
         # Right Action Buttons
-        ctk.CTkButton(r2, text="Impostazioni", width=95, height=32, corner_radius=8, fg_color="#334155",
-                      hover_color="#475569", command=self.open_advanced).pack(side="right")
-        ctk.CTkButton(r2, text="Grafici Multi-giorno", width=140, height=32, corner_radius=8,
-                      fg_color=self.CLR_PRIMARY, hover_color=self.CLR_PRIMARY_HV,
-                      font=ctk.CTkFont(weight="bold"), command=self.open_multiday).pack(side="right", padx=(0, 8))
+        btn_adv = ctk.CTkButton(r2, text="Impostazioni", width=95, height=32, corner_radius=8, fg_color="#334155",
+                                hover_color="#475569", command=self.open_advanced)
+        btn_adv.pack(side="right")
+        ToolTip(btn_adv, "Configura le soglie critiche di angolo (default 28°) e deviazione ammessa")
+
+        btn_multi = ctk.CTkButton(r2, text="Grafici Multi-giorno", width=140, height=32, corner_radius=8,
+                                  fg_color=self.CLR_PRIMARY, hover_color=self.CLR_PRIMARY_HV,
+                                  font=ctk.CTkFont(weight="bold"), command=self.open_multiday)
+        btn_multi.pack(side="right", padx=(0, 8))
+        ToolTip(btn_multi, "Apre lo strumento di generazione trend multi-data per intero impianto o singoli tracker")
 
         # 3. TABVIEW (Pipeline / Diagnostics / Console)
         self.tabs = ctk.CTkTabview(self.root, corner_radius=12, fg_color=self.CLR_CARD,
@@ -1690,6 +1844,7 @@ class ModernTrackerSuiteApp:
                                        fg_color=self.CLR_PRIMARY, hover_color=self.CLR_PRIMARY_HV,
                                        command=self.run_quick_all)
         self.btn_quick.pack(side="right")
+        ToolTip(self.btn_quick, "Elaborazione rapida sequenziale: Estrazione -> Merge in memoria -> Panoramica 8K -> 370 Grafici")
 
         # 2. Progress Bar
         self.progress_bar = ctk.CTkProgressBar(tab_box, height=8, corner_radius=4, progress_color=self.CLR_PRIMARY)
@@ -1740,6 +1895,14 @@ class ModernTrackerSuiteApp:
             btn = ctk.CTkButton(right_box, text="Esegui", width=75, height=25, corner_radius=6,
                                 font=ctk.CTkFont(size=11), fg_color="#334155", hover_color="#475569", command=cmd)
             btn.pack(side="left")
+            stage_tooltips = {
+                "step1": "Estrae gli angoli Target e Actual dai 24 file orari grezzi con buffer 16MB",
+                "step2": "Filtra anomalie di comunicazione SCADA e calcola i valori medi al minuto",
+                "step3": "Genera le panoramiche 8K Ultra HD per tutte le NCU ed esporta i record sotto soglia",
+                "step4": "Elabora in parallelo i grafici individuali con orari di tracking per i 370 tracker TCU",
+                "step5": "Esegue l'audit diagnostico completo (stalli 31.7°, interventi vento, errori telemetria)"
+            }
+            ToolTip(btn, stage_tooltips.get(code, "Esegui questa fase"))
 
         ctk.CTkFrame(stages_card, fg_color="transparent", height=4).pack()
 
@@ -1754,14 +1917,25 @@ class ModernTrackerSuiteApp:
 
         r_btns = ctk.CTkFrame(r_in, fg_color="transparent")
         r_btns.pack(fill="x")
-        ctk.CTkButton(r_btns, text="PDF Completo (370 Grafici)", fg_color="#334155", hover_color="#475569",
-                      height=32, corner_radius=6, command=self.run_pdf_full).pack(side="left", fill="x", expand=True, padx=(0, 4))
-        ctk.CTkButton(r_btns, text="PDF Campione (Casuale)", fg_color="#334155", hover_color="#475569",
-                      height=32, corner_radius=6, command=self.run_pdf_random).pack(side="left", fill="x", expand=True, padx=4)
-        ctk.CTkButton(r_btns, text="Report Ufficiale DOCX", fg_color="#334155", hover_color="#475569",
-                      height=32, corner_radius=6, command=self.run_official_report).pack(side="left", fill="x", expand=True, padx=4)
-        ctk.CTkButton(r_btns, text="DOCX Campione", fg_color="#334155", hover_color="#475569",
-                      height=32, corner_radius=6, command=self.run_official_report_sample).pack(side="left", fill="x", expand=True, padx=(4, 0))
+        b_pdf1 = ctk.CTkButton(r_btns, text="PDF Completo (370 Grafici)", fg_color="#334155", hover_color="#475569",
+                               height=32, corner_radius=6, command=self.run_pdf_full)
+        b_pdf1.pack(side="left", fill="x", expand=True, padx=(0, 4))
+        ToolTip(b_pdf1, "Genera il dossier PDF completo per audit tecnico con tutti i 370 grafici TCU")
+
+        b_pdf2 = ctk.CTkButton(r_btns, text="PDF Campione (Casuale)", fg_color="#334155", hover_color="#475569",
+                               height=32, corner_radius=6, command=self.run_pdf_random)
+        b_pdf2.pack(side="left", fill="x", expand=True, padx=4)
+        ToolTip(b_pdf2, "Genera un estratto PDF rapido contenente un campione casuale di tracker")
+
+        b_doc1 = ctk.CTkButton(r_btns, text="Report Ufficiale DOCX", fg_color="#334155", hover_color="#475569",
+                               height=32, corner_radius=6, command=self.run_official_report)
+        b_doc1.pack(side="left", fill="x", expand=True, padx=4)
+        ToolTip(b_doc1, "Genera la relazione formale in Microsoft Word (.docx) con tabelle riassuntive e grafici")
+
+        b_doc2 = ctk.CTkButton(r_btns, text="DOCX Campione", fg_color="#334155", hover_color="#475569",
+                               height=32, corner_radius=6, command=self.run_official_report_sample)
+        b_doc2.pack(side="left", fill="x", expand=True, padx=(4, 0))
+        ToolTip(b_doc2, "Genera una bozza rapida in Word (.docx) su un campione ridotto di tracker")
 
 
     def _build_dashboard_tab(self, parent):
@@ -1775,9 +1949,11 @@ class ModernTrackerSuiteApp:
                                       font=ctk.CTkFont(size=13, weight="bold"), text_color=self.CLR_TEXT)
         self.dash_label.pack(side="left")
 
-        ctk.CTkButton(tb_in, text="Esporta Tabella CSV", width=140, height=32, corner_radius=8,
-                      fg_color=self.CLR_PRIMARY, hover_color=self.CLR_PRIMARY_HV,
-                      command=self.export_health_csv).pack(side="right")
+        btn_exp = ctk.CTkButton(tb_in, text="Esporta Tabella CSV", width=140, height=32, corner_radius=8,
+                                fg_color=self.CLR_PRIMARY, hover_color=self.CLR_PRIMARY_HV,
+                                command=self.export_health_csv)
+        btn_exp.pack(side="right")
+        ToolTip(btn_exp, "Esporta le anomalie diagnostiche rilevate per la data selezionata in file CSV")
 
         # Treeview styled frame for health issues
         table_frame = ctk.CTkFrame(parent, fg_color="#0F172A", corner_radius=10)
@@ -1825,10 +2001,15 @@ class ModernTrackerSuiteApp:
         ctk.CTkLabel(ctrls, text="CONSOLE OUTPUT DI SISTEMA", font=ctk.CTkFont(size=12, weight="bold"),
                      text_color=self.CLR_TEXT_MUTED).pack(side="left")
 
-        ctk.CTkButton(ctrls, text="Pulisci Console", width=110, height=28, corner_radius=6,
-                      fg_color="#334155", hover_color="#475569", command=self._clear_console).pack(side="right")
-        ctk.CTkButton(ctrls, text="Copia Tutto", width=90, height=28, corner_radius=6,
-                      fg_color="#334155", hover_color="#475569", command=self._copy_console).pack(side="right", padx=6)
+        btn_clr_c = ctk.CTkButton(ctrls, text="Pulisci Console", width=110, height=28, corner_radius=6,
+                                fg_color="#334155", hover_color="#475569", command=self._clear_console)
+        btn_clr_c.pack(side="right")
+        ToolTip(btn_clr_c, "Cancella la cronologia dei messaggi registrati nella console")
+
+        btn_cpy_c = ctk.CTkButton(ctrls, text="Copia Tutto", width=90, height=28, corner_radius=6,
+                                fg_color="#334155", hover_color="#475569", command=self._copy_console)
+        btn_cpy_c.pack(side="right", padx=6)
+        ToolTip(btn_cpy_c, "Copia l'intero testo dei log negli appunti di sistema")
 
         self.log_text = ctk.CTkTextbox(parent, corner_radius=10, fg_color="#080C14",
                                       font=ctk.CTkFont(family="Consolas", size=11), text_color="#E2E8F0")
@@ -1874,14 +2055,8 @@ class ModernTrackerSuiteApp:
         ModernMultiDayPlotDialog(self.root, self)
 
     def open_user_guide(self):
-        script_dir = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else ""
-        candidates = [
-            os.path.join(script_dir, "GUIDA_UTENTE.html"),
-            r"//S01/get/2025.01 Mazara 01 A2A/03 - REPORT/Report/09 Testing/07 - Tracker Suite/GUIDA_UTENTE.html",
-            os.path.abspath("GUIDA_UTENTE.html")
-        ]
-        guide_path = next((p for p in candidates if os.path.isfile(p)), None)
-        if guide_path:
+        guide_path = get_resource_path("GUIDA_UTENTE.html")
+        if guide_path and os.path.isfile(guide_path):
             import webbrowser
             webbrowser.open(f"file:///{os.path.abspath(guide_path).replace(os.sep, '/')}")
         else:
