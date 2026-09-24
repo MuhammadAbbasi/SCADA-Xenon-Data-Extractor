@@ -127,31 +127,30 @@ class ToolTip:
 def worker_extract(args):
     infile, outfile = args
     filename = os.path.basename(infile)
-    possible_encodings = ["utf-8-sig", "utf-16", "latin1"]
-    detected_enc = None
+    # Fast BOM-based encoding detection: UTF-16, UTF-8-sig, or latin1
+    detected_enc = "latin1"
     try:
         with open(infile, "rb") as raw_f:
-            sample = raw_f.read(8192)
-        for enc in possible_encodings:
-            try:
-                sample.decode(enc)
-                detected_enc = enc
-                break
-            except UnicodeDecodeError:
-                continue
+            head = raw_f.read(4)
+        if head.startswith(b"\xff\xfe") or head.startswith(b"\xfe\xff"):
+            detected_enc = "utf-16"
+        elif head.startswith(b"\xef\xbb\xbf"):
+            detected_enc = "utf-8-sig"
+        else:
+            detected_enc = "utf-8"
     except Exception:
-        pass
-    if not detected_enc:
         detected_enc = "latin1"
 
     count = 0
+    # 16MB stream buffers to eliminate SMB network read/write packet latency
+    buf_size = 16 * 1024 * 1024
     try:
-        with open(infile, "r", encoding=detected_enc, errors="ignore") as in_f, \
-             open(outfile, "w", newline="", encoding="utf-8") as out_f:
+        with open(infile, "r", encoding=detected_enc, errors="ignore", buffering=buf_size) as in_f, \
+             open(outfile, "w", newline="", encoding="utf-8", buffering=buf_size) as out_f:
             writer = csv.writer(out_f)
             writer.writerow(["Tag", "Name", "Value", "Unit", "Type", "Timestamp"])
             for line in in_f:
-                if "Angolo" in line or "angolo" in line:
+                if "ngolo" in line or "NGOLO" in line:
                     parts = [p.strip() for p in line.strip().split(";")]
                     if len(parts) >= 6:
                         name = parts[1].lower()
@@ -163,6 +162,7 @@ def worker_extract(args):
         import traceback as _tb
         return {"status": "error", "worker": "extract", "msg": f"ERROR:{filename}",
                 "traceback": f"{e}\n{_tb.format_exc()}"}
+
 
 def worker_read_csv(filepath):
     filename = os.path.basename(filepath)
