@@ -1817,6 +1817,9 @@ class ModernTrackerSuiteApp:
     def open_multiday(self):
         ModernMultiDayPlotDialog(self.root, self)
 
+    def run_thread(self, target):
+        threading.Thread(target=target, daemon=True).start()
+
     def open_calendar(self):
         try:
             y = int(self.var_year.get())
