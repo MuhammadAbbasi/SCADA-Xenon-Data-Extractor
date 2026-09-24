@@ -128,64 +128,88 @@ def worker_extract(args):
     infile, outfile = args
     filename = os.path.basename(infile)
     possible_encodings = ["utf-8-sig", "utf-16", "latin1"]
-    lines = None
+    detected_enc = None
     try:
+        with open(infile, "rb") as raw_f:
+            sample = raw_f.read(8192)
         for enc in possible_encodings:
             try:
-                with open(infile, "r", encoding=enc) as f:
-                    lines = f.readlines()
+                sample.decode(enc)
+                detected_enc = enc
                 break
             except UnicodeDecodeError:
                 continue
-        if not lines:
-            return {"status": "error", "worker": "extract", "msg": f"FAILED:{filename}",
-                    "traceback": "No parseable encoding"}
-        count = 0
-        try:
-            with open(outfile, "w", newline="", encoding="utf-8") as f:
-                writer = csv.writer(f)
-                writer.writerow(["Tag", "Name", "Value", "Unit", "Type", "Timestamp"])
-                for line in lines:
-                    if "Angolo" in line or "angolo" in line:
-                        parts = [p.strip() for p in line.strip().split(";")]
-                        if len(parts) >= 6:
-                            name = parts[1].lower()
-                            if "angolo target" in name or "angolo attuale" in name:
-                                writer.writerow(parts[:6])
-                                count += 1
-            del lines
-            return {"status": "ok", "worker": "extract", "msg": f"OK:{filename}:{count}",
-                    "traceback": ""}
-        except Exception as e:
-            import traceback as _tb
-            return {"status": "error", "worker": "extract", "msg": f"ERROR:{filename}",
-                    "traceback": f"{e}\n{_tb.format_exc()}"}
+    except Exception:
+        pass
+    if not detected_enc:
+        detected_enc = "latin1"
+
+    count = 0
+    try:
+        with open(infile, "r", encoding=detected_enc, errors="ignore") as in_f, \
+             open(outfile, "w", newline="", encoding="utf-8") as out_f:
+            writer = csv.writer(out_f)
+            writer.writerow(["Tag", "Name", "Value", "Unit", "Type", "Timestamp"])
+            for line in in_f:
+                if "Angolo" in line or "angolo" in line:
+                    parts = [p.strip() for p in line.strip().split(";")]
+                    if len(parts) >= 6:
+                        name = parts[1].lower()
+                        if "angolo target" in name or "angolo attuale" in name:
+                            writer.writerow(parts[:6])
+                            count += 1
+        return {"status": "ok", "worker": "extract", "msg": f"OK:{filename}:{count}", "traceback": ""}
     except Exception as e:
         import traceback as _tb
         return {"status": "error", "worker": "extract", "msg": f"ERROR:{filename}",
                 "traceback": f"{e}\n{_tb.format_exc()}"}
 
-
 def worker_read_csv(filepath):
     filename = os.path.basename(filepath)
-    pattern = re.compile(r"Data_Mod_NCU_(\d+)_TCU_(\d+)\.TC(\d+),([^,]+),([^,]+),([^,]+),([^,]+),(.+)")
-    rows = []
     try:
-        with open(filepath, "r", encoding="utf-8", errors="ignore") as f:
-            for line in f:
-                m = pattern.match(line.strip())
-                if m:
-                    rows.append({
-                        "NCU": int(m.group(1)), "TCU": int(m.group(2)), "TC": int(m.group(3)),
-                        "Parametro": m.group(4), "Valore": float(m.group(5).replace(',', '.')),
-                        "Timestamp": m.group(8)
-                    })
-        return {"status": "ok", "worker": "read_csv", "df": pd.DataFrame(rows), "msg": "", "traceback": ""}
+        df = pd.read_csv(filepath, usecols=["Tag", "Name", "Value", "Timestamp"])
+        if df.empty:
+            return {"status": "ok", "worker": "read_csv", "df": pd.DataFrame(), "msg": "", "traceback": ""}
+
+        unique_tags = pd.Series(df["Tag"].dropna().unique())
+        extracted = unique_tags.str.extract(r"NCU_(\d+)_TCU_(\d+)\.TC0?(\d+)")
+        ncu_map = dict(zip(unique_tags, pd.to_numeric(extracted[0], errors="coerce").fillna(0).astype(int)))
+        tcu_map = dict(zip(unique_tags, pd.to_numeric(extracted[1], errors="coerce").fillna(0).astype(int)))
+        tc_map = dict(zip(unique_tags, pd.to_numeric(extracted[2], errors="coerce").fillna(0).astype(int)))
+
+        df["NCU"] = df["Tag"].map(ncu_map)
+        df["TCU"] = df["Tag"].map(tcu_map)
+        df["TC"] = df["Tag"].map(tc_map)
+
+        ts_str = df["Timestamp"].astype(str)
+        if len(ts_str) > 0 and ts_str.iloc[0].count("/") == 2:
+            df["Timestamp"] = pd.to_datetime(ts_str.str[:16] + ":00", format="%d/%m/%Y %H:%M:%S", errors="coerce")
+        else:
+            df["Timestamp"] = pd.to_datetime(ts_str.str[:16] + ":00", errors="coerce")
+
+        if df["Value"].dtype == object:
+            df["Valore"] = pd.to_numeric(df["Value"].astype(str).str.replace(",", "."), errors="coerce")
+        else:
+            df["Valore"] = pd.to_numeric(df["Value"], errors="coerce")
+
+        df = df.dropna(subset=["Timestamp", "Valore", "NCU", "TCU", "TC"])
+
+        # Clean & Accurate Data: Filter out communication error packets (0.0 or outside physical limits [25, 155])
+        # This prevents partial-minute comms drops from skewing genuine tracker angles,
+        # and full outages from fabricating fake 0.0 deg data points.
+        valid_mask = (df["Valore"] >= 25.0) & (df["Valore"] <= 155.0)
+        df_valid = df[valid_mask]
+
+        if df_valid.empty:
+            return {"status": "ok", "worker": "read_csv", "df": pd.DataFrame(), "msg": "", "traceback": ""}
+
+        mini = df_valid.groupby(["NCU", "TCU", "TC", "Name", "Timestamp"], as_index=False)["Valore"].mean()
+        mini.rename(columns={"Name": "Parametro"}, inplace=True)
+        return {"status": "ok", "worker": "read_csv", "df": mini, "msg": "", "traceback": ""}
     except Exception as e:
         import traceback as _tb
         return {"status": "error", "worker": "read_csv", "df": pd.DataFrame(),
                 "msg": f"Error reading {filename}", "traceback": f"{e}\n{_tb.format_exc()}"}
-
 
 def worker_plot_file(args):
     import matplotlib.pyplot as plt
@@ -201,19 +225,21 @@ def worker_plot_file(args):
                     "traceback": "No data for plot"}
         fig, ax = plt.subplots(figsize=(10, 6))
         if not target.empty:
-            ax.plot(target["Timestamp"], target["Valore"], label="Target", color="blue", lw=1)
+            ax.plot(target["Timestamp"], target["Valore"], label="Target", color="#2563EB", lw=1.2)
         if not actual.empty:
-            ax.plot(actual["Timestamp"], actual["Valore"], label="Actual", color="red", lw=1)
-        ax.set_title(f"Tracker {tcu} - NCU {ncu} - TCU {tcu}")
-        ax.grid(True)
-        ax.legend(loc="upper right")
+            ax.plot(actual["Timestamp"], actual["Valore"], label="Actual", color="#DC2626", lw=1.2)
+        ax.set_title(f"Tracker {int(tcu)} - NCU {int(ncu)} - TCU {int(tcu)}", fontsize=11, fontweight="bold")
+        ax.set_ylabel("Angle (deg)", fontsize=10)
+        ax.set_ylim(20, 160)
+        ax.grid(True, alpha=0.3)
+        ax.legend(loc="upper right", fontsize=9)
         if not actual.empty:
-            stats = f"Min: {actual['Valore'].min():.1f}\u00b0 | Max: {actual['Valore'].max():.1f}\u00b0"
+            stats = f"Min: {actual['Valore'].min():.1f}\u00b0 | Max: {actual['Valore'].max():.1f}\u00b0 | Avg: {actual['Valore'].mean():.1f}\u00b0"
             ax.text(0.02, 0.02, stats, transform=ax.transAxes, fontsize=9,
                     verticalalignment='bottom',
-                    bbox=dict(boxstyle="round,pad=0.3", facecolor='white', alpha=0.8, edgecolor='#cccccc'))
+                    bbox=dict(boxstyle="round,pad=0.3", facecolor='white', alpha=0.85, edgecolor='#cccccc'))
         fig.tight_layout()
-        fig.savefig(out_path, dpi=600)
+        fig.savefig(out_path, dpi=300)
         plt.close(fig)
         del df, target, actual, fig, ax
         return {"status": "ok", "worker": "plot", "msg": "OK", "traceback": ""}
@@ -226,8 +252,9 @@ def worker_plot_file(args):
 
 
 def worker_overview_analysis(input_csv, output_dir, date_str, threshold=28.0):
-    import matplotlib.pyplot as plt
+    import matplotlib
     matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
     try:
         print(f"[OVERVIEW] Processing overview for {date_str}...", flush=True)
         os.makedirs(output_dir, exist_ok=True)
@@ -235,65 +262,47 @@ def worker_overview_analysis(input_csv, output_dir, date_str, threshold=28.0):
 
         df = pd.read_csv(input_csv, dtype={"NCU": int, "TCU": int, "TC": int, "Valore": float})
         df["Timestamp"] = pd.to_datetime(df["Timestamp"], errors="coerce")
-        df = df.dropna(subset=["Timestamp"])
-        df = df[df["TC"].isin([4, 5])]
-        all_ncus = sorted(df["NCU"].unique())
+        df = df.dropna(subset=["Timestamp", "Valore"])
+        actual_df = df[df["TC"] == 5]
+        all_ncus = sorted(actual_df["NCU"].unique())
 
-        series_by_ncu = {}
-        below_thresh_rows = []
-
-        for ncu in all_ncus:
-            df_ncu = df[df["NCU"] == ncu]
-            tcu_map = {}
-            for tcu in df_ncu["TCU"].unique():
-                part = df_ncu[df_ncu["TCU"] == tcu]
-                target = part[part["TC"] == 4][["Timestamp", "Valore"]].rename(columns={"Valore": "target"})
-                actual = part[part["TC"] == 5][["Timestamp", "Valore"]].rename(columns={"Valore": "actual"})
-                merged = pd.merge_asof(
-                    target.sort_values("Timestamp"),
-                    actual.sort_values("Timestamp"),
-                    on="Timestamp", direction="nearest",
-                    tolerance=pd.Timedelta("1s")
-                ).dropna()
-                if not merged.empty:
-                    tcu_map[tcu] = merged
-                    low = merged[merged["actual"] < threshold]
-                    for _, row in low.iterrows():
-                        below_thresh_rows.append({"NCU": ncu, "TCU": tcu, "Timestamp": row["Timestamp"], "Angle": row["actual"]})
-            series_by_ncu[ncu] = tcu_map
-
-        def make_plot(ncus, fname, title):
-            fig, ax = plt.subplots(figsize=(15, 4))
-            colors = {1: plt.cm.Blues, 2: plt.cm.Greens, 3: plt.cm.Reds}
-            for ncu in ncus:
-                tmap = series_by_ncu.get(ncu, {})
-                if not tmap:
-                    continue
-                cmap = colors.get(ncu, plt.cm.tab10)
-                tcus = sorted(tmap.keys())
-                N = max(len(tcus) - 1, 1)
-                for i, tcu in enumerate(tcus):
-                    color_val = 0.45 + 0.53 * (i / N) if len(tcus) > 1 else 0.70
-                    ax.plot(tmap[tcu]["Timestamp"], tmap[tcu]["actual"], color=cmap(color_val), lw=0.9)
-            ax.axhline(threshold, color='red', linestyle='--', lw=0.8, label=f"Threshold {threshold}")
-            ax.set_title(title)
-            ax.grid(True, alpha=0.3)
-            ax.legend(loc="upper right", fontsize=8)
-            fig.tight_layout()
-            fig.savefig(fname, dpi=1800)
-            plt.close(fig)
-
-        make_plot(all_ncus, os.path.join(output_dir, f"{base_name}_ALL.png"), "All Trackers")
-        for ncu in all_ncus:
-            make_plot([ncu], os.path.join(output_dir, f"{base_name}_NCU{ncu}.png"), f"NCU {ncu} Overview")
-
-        if below_thresh_rows:
-            pd.DataFrame(below_thresh_rows).to_csv(
+        below_thresh = actual_df[actual_df["Valore"] < threshold]
+        if not below_thresh.empty:
+            below_export = below_thresh[["NCU", "TCU", "Timestamp", "Valore"]].rename(columns={"Valore": "Angle"})
+            below_export.to_csv(
                 os.path.join(output_dir, f"{base_name}_below_{int(threshold)}deg.csv"),
                 index=False, sep=";"
             )
 
-        del df, series_by_ncu, below_thresh_rows
+        def make_plot(ncus, fname, title):
+            fig, ax = plt.subplots(figsize=(15, 5))
+            colors = {1: plt.cm.Blues, 2: plt.cm.Greens, 3: plt.cm.Reds}
+            for ncu in ncus:
+                df_n = actual_df[actual_df["NCU"] == ncu]
+                if df_n.empty:
+                    continue
+                cmap = colors.get(ncu, plt.cm.tab10)
+                tcus = sorted(df_n["TCU"].unique())
+                N = max(len(tcus) - 1, 1)
+                for i, tcu in enumerate(tcus):
+                    color_val = 0.45 + 0.53 * (i / N) if len(tcus) > 1 else 0.70
+                    part = df_n[df_n["TCU"] == tcu].sort_values("Timestamp")
+                    ax.plot(part["Timestamp"], part["Valore"], color=cmap(color_val), lw=0.9, alpha=0.85)
+
+            ax.axhline(threshold, color="#DC2626", linestyle="--", lw=1.0, label=f"Threshold {threshold}\u00b0")
+            ax.set_title(title, fontsize=12, fontweight="bold")
+            ax.set_ylabel("Angle (deg)", fontsize=10)
+            ax.grid(True, alpha=0.3)
+            ax.legend(loc="upper right", fontsize=8)
+            fig.tight_layout()
+            fig.savefig(fname, dpi=600)
+            plt.close(fig)
+
+        make_plot(all_ncus, os.path.join(output_dir, f"{base_name}_ALL.png"), f"All Trackers - {date_str}")
+        for ncu in all_ncus:
+            make_plot([ncu], os.path.join(output_dir, f"{base_name}_NCU{ncu}.png"), f"NCU {ncu} Overview - {date_str}")
+
+        del df, actual_df
         gc.collect()
         return {"status": "ok", "worker": "overview", "msg": "Overview Generation Complete", "traceback": ""}
     except Exception as e:
@@ -322,42 +331,53 @@ def worker_health_check(csv_path, date_str, angle_th=28.0, dev_th=5.0):
 
             if actual_df.empty:
                 issues.append({"NCU": int(ncu), "TCU": int(tcu), "Type": "NO DATA",
-                               "Msg": "No actual angle data", "Sev": "High"})
+                               "Msg": "No actual angle telemetry", "Sev": "High"})
                 continue
 
-            if (actual_df["Valore"] == 0).any() or (target_df["Valore"] == 0).any():
-                issues.append({"NCU": int(ncu), "TCU": int(tcu), "Type": "COMM ERROR",
-                               "Msg": "Zero value detected (comms error)", "Sev": "Communication Error"})
+            # Check communication telemetry gaps
+            if len(actual_df) < 15:
+                issues.append({"NCU": int(ncu), "TCU": int(tcu), "Type": "NO DATA",
+                               "Msg": f"Only {len(actual_df)} data points in day", "Sev": "High"})
+            else:
+                time_diffs = actual_df["Timestamp"].diff().dt.total_seconds() / 60.0
+                max_gap = time_diffs.max() if not time_diffs.empty else 0
+                if max_gap >= 45: # 45 minutes or more continuous comm outage
+                    issues.append({"NCU": int(ncu), "TCU": int(tcu), "Type": "COMM ERROR",
+                                   "Msg": f"Telemetry gap of {max_gap:.0f} min", "Sev": "Medium"})
+
+            actual_valid = actual_df[(actual_df["Valore"] >= 25.0) & (actual_df["Valore"] <= 155.0)]
+            if actual_valid.empty:
                 continue
 
-            if (actual_df["Valore"] < ANGLE_MIN).any() or (actual_df["Valore"] > ANGLE_MAX).any():
-                issues.append({"NCU": int(ncu), "TCU": int(tcu), "Type": "COMM ERROR",
-                               "Msg": f"Value outside {ANGLE_MIN}-{ANGLE_MAX} range", "Sev": "Communication Error"})
-                continue
+            diff_series = actual_valid["Valore"].diff().abs()
+            prev_vals = actual_valid["Valore"].shift(1)
+            wind_jumps = pd.Series(False, index=actual_valid.index)
+            if not target_df.empty:
+                aligned_pair = pd.merge_asof(
+                    actual_valid[["Timestamp", "Valore"]].rename(columns={"Valore": "actual"}).sort_values("Timestamp"),
+                    target_df[["Timestamp", "Valore"]].rename(columns={"Valore": "target"}).sort_values("Timestamp"),
+                    on="Timestamp", direction="nearest", tolerance=pd.Timedelta("2min")
+                )
+                cur_act = aligned_pair["actual"]
+                prev_act = aligned_pair["actual"].shift(1)
+                cur_tgt = aligned_pair["target"]
+                prev_tgt = aligned_pair["target"].shift(1)
+                is_wind = (
+                    ((cur_act - 90).abs() < 2) &
+                    ((prev_act - 90).abs() < 2) &
+                    ((cur_tgt - 90).abs() < 2) &
+                    ((prev_tgt - 90).abs() < 2)
+                ).fillna(False)
+                wind_jumps = is_wind
 
-            diff_series = actual_df["Valore"].diff().abs()
-            prev_vals = actual_df["Valore"].shift(1)
-            wind_jumps = pd.Series(False, index=actual_df.index)
-            if not target_df.empty and not actual_df.empty:
-                for idx in actual_df.index:
-                    if idx == 0:
-                        continue
-                    curr_act = actual_df.loc[idx, "Valore"]
-                    prev_act = actual_df.loc[idx - 1, "Valore"]
-                    curr_tgt = target_df.loc[idx, "Valore"] if idx < len(target_df) else None
-                    prev_tgt = target_df.loc[idx - 1, "Valore"] if idx - 1 < len(target_df) else None
-                    if curr_tgt is not None and prev_tgt is not None:
-                        if abs(curr_act - 90) < 2 and abs(prev_act - 90) < 2 and abs(curr_tgt - 90) < 2 and abs(prev_tgt - 90) < 2:
-                            wind_jumps.loc[idx] = True
-
-            valid_jumps = actual_df[(diff_series > 15) & (actual_df["Valore"] > 30) & (prev_vals > 30)]
-            real_jumps = valid_jumps[~wind_jumps.loc[valid_jumps.index]]
+            valid_jumps = actual_valid[(diff_series > 15) & (actual_valid["Valore"] > 30) & (prev_vals > 30)]
+            real_jumps = valid_jumps[~wind_jumps.reindex(valid_jumps.index, fill_value=False)]
             if not real_jumps.empty:
                 issues.append({"NCU": int(ncu), "TCU": int(tcu), "Type": "SUDDEN JUMP",
-                               "Msg": f"Max jump {diff_series.max():.1f} deg", "Sev": "Medium"})
+                               "Msg": f"Max mechanical jump {diff_series.max():.1f} deg", "Sev": "Medium"})
 
-            daylight = actual_df[
-                (actual_df["Timestamp"] >= start_check) & (actual_df["Timestamp"] <= end_check)
+            daylight = actual_valid[
+                (actual_valid["Timestamp"] >= start_check) & (actual_valid["Timestamp"] <= end_check)
             ].copy()
 
             if len(daylight) > 15:
@@ -385,7 +405,7 @@ def worker_health_check(csv_path, date_str, angle_th=28.0, dev_th=5.0):
 
                             is_night_stuck = False
                             if len(daylight) > 0:
-                                all_daylight = actual_df[(actual_df["Timestamp"] >= sr) & (actual_df["Timestamp"] <= ss)]
+                                all_daylight = actual_valid[(actual_valid["Timestamp"] >= sr) & (actual_valid["Timestamp"] <= ss)]
                                 is_night_stuck = (len(all_daylight) == 0)
                             else:
                                 is_night_stuck = True
@@ -418,14 +438,10 @@ def worker_health_check(csv_path, date_str, angle_th=28.0, dev_th=5.0):
                                     "AvgDev": float(problematic["deviation"].mean())
                                 })
 
-            min_val = actual_df["Valore"].min()
+            min_val = actual_valid["Valore"].min()
             if 0.1 < min_val < angle_th:
                 issues.append({"NCU": int(ncu), "TCU": int(tcu), "Type": "LOW ANGLE",
                                "Msg": f"Min angle {min_val:.1f}\u00b0", "Sev": "Low"})
-
-            if len(actual_df) < 10:
-                issues.append({"NCU": int(ncu), "TCU": int(tcu), "Type": "DATA LOSS",
-                               "Msg": f"{len(actual_df)} pts", "Sev": "High"})
 
         del df, groups
         gc.collect()
@@ -1854,11 +1870,11 @@ class TrackerSuiteApp:
         ok, msg = self._check_write_perm(out_d)
         if not ok:
             self._ui_error("Write Permission Denied", msg)
-            print(f"[{datetime.now().strftime('%H:%M:%S')}] STEP 2: ABORTED — {msg}")
+            print(f"[{datetime.now().strftime('%H:%M:%S')}] STEP 2: ABORTED - {msg}")
             return
         os.makedirs(out_d, exist_ok=True)
         print(f"\n{'='*60}")
-        print(f"[{t0.strftime('%H:%M:%S')}] STEP 2: MERGE — STARTED")
+        print(f"[{t0.strftime('%H:%M:%S')}] STEP 2: MERGE - STARTED")
         print(f"  Input:  {in_d}")
         print(f"  Output: {out_d}")
         print(f"{'='*60}")
@@ -1869,36 +1885,30 @@ class TrackerSuiteApp:
             print(f"[{datetime.now().strftime('%H:%M:%S')}] STEP 2: No files found. ABORTED.")
             return
 
-        BATCH = 6
-        batches = [files[i:i + BATCH] for i in range(0, total, BATCH)]
-        print(f"  Found {total} file(s) in {len(batches)} batch(es).")
+        print(f"  Found {total} file(s) to process.")
+        self.root.after(0, lambda: self._show_progress(total))
 
-        chunks = []
-        for i, batch in enumerate(batches):
-            print(f"  [{datetime.now().strftime('%H:%M:%S')}] Processing batch {i+1}/{len(batches)} ({len(batch)} files)...")
-            with ProcessPoolExecutor(self.cpu_cores) as ex:
-                results = list(ex.map(worker_read_csv, batch))
-            dfs = []
-            for r in results:
-                if isinstance(r, dict) and r.get("status") == "ok":
+        dfs = []
+        with ProcessPoolExecutor(self.cpu_cores) as ex:
+            for done_count, r in enumerate(ex.map(worker_read_csv, files), 1):
+                self.root.after(0, lambda v=done_count: self._update_progress(v))
+                if isinstance(r, dict) and r.get("status") == "ok" and not r["df"].empty:
                     dfs.append(r["df"])
+                    print(f"  [{datetime.now().strftime('%H:%M:%S')}] OK ({done_count}/{total})")
                 elif isinstance(r, dict) and r.get("msg"):
                     print(f"  [{datetime.now().strftime('%H:%M:%S')}] WARN {r['msg']}")
-                else:
-                    print(f"  [{datetime.now().strftime('%H:%M:%S')}] WARN unexpected result")
-            if not dfs:
-                print(f"  [{datetime.now().strftime('%H:%M:%S')}] Batch {i+1}: no data parsed.")
-                continue
-            bd = pd.concat(dfs, ignore_index=True, copy=False)
-            bd["Timestamp"] = pd.to_datetime(bd["Timestamp"], format="%d/%m/%Y %H:%M:%S.%f")
-            mini = bd.set_index("Timestamp").groupby(["NCU", "TCU", "TC", "Parametro"]).resample("1min")["Valore"].mean().reset_index()
-            chunks.append(mini)
-            del bd, dfs
-            gc.collect()
-            print(f"  [{datetime.now().strftime('%H:%M:%S')}] Batch {i+1}/{len(batches)} done.")
 
-        full = pd.concat(chunks, ignore_index=True, copy=False)
-        final = full.groupby(["NCU", "TCU", "TC", "Parametro", "Timestamp"])["Valore"].mean().reset_index()
+        self.root.after(0, self._hide_progress)
+
+        if not dfs:
+            print(f"[{datetime.now().strftime('%H:%M:%S')}] STEP 2: No valid data parsed.")
+            return
+
+        print(f"  [{datetime.now().strftime('%H:%M:%S')}] Consolidating 1-min resampled datasets...")
+        full = pd.concat(dfs, ignore_index=True)
+        final = full.groupby(["NCU", "TCU", "TC", "Parametro", "Timestamp"], as_index=False)["Valore"].mean()
+        final = final.sort_values(["NCU", "TCU", "TC", "Timestamp"]).reset_index(drop=True)
+
         out_file = os.path.join(out_d, f"{date}_1min_merged.csv")
         retries = 0
         while retries < 3:
@@ -1915,9 +1925,10 @@ class TrackerSuiteApp:
                 self._log_err("STEP 2 Merge Write", f"Cannot write {out_file}", str(e))
                 self._ui_error("Write Error", f"Cannot write merged CSV:\n{e}")
                 return
+
         elapsed = (datetime.now() - t0).total_seconds()
-        print(f"[{datetime.now().strftime('%H:%M:%S')}] STEP 2: MERGE — COMPLETE ({out_file}) [{elapsed:.1f}s]")
-        del final, chunks, full
+        print(f"[{datetime.now().strftime('%H:%M:%S')}] STEP 2: MERGE - COMPLETE ({out_file}) [{elapsed:.1f}s]")
+        del final, dfs, full
         gc.collect()
         self.root.after(0, self.check_status)
 
@@ -1987,12 +1998,13 @@ class TrackerSuiteApp:
         print(f"  Generating {total} plot(s)...")
         self.root.after(0, lambda: self._show_progress(total))
         done = [0]
-        with ProcessPoolExecutor(4) as ex:
+        with ProcessPoolExecutor(self.cpu_cores) as ex:
             for result in ex.map(worker_plot_file, groups):
                 done[0] += 1
                 d = done[0]
                 self.root.after(0, lambda v=d: self._update_progress(v))
-                status = "OK" if result == "OK" else f"WARN ({result})"
+                is_ok = (isinstance(result, dict) and result.get("status") == "ok") or result == "OK"
+                status = "OK" if is_ok else f"WARN ({result.get('msg') if isinstance(result, dict) else result})"
                 print(f"  [{datetime.now().strftime('%H:%M:%S')}] {d}/{total} {status}")
         self.root.after(0, self._hide_progress)
         elapsed = (datetime.now() - t0).total_seconds()
