@@ -6,26 +6,28 @@ Software Python / Executable Windows per l'estrazione automatizzata dei report o
 
 ---
 
-## 🔍 Analisi e Risoluzione del Problema di Selezione Data (18 Nov vs 25 Nov)
+## 🔍 Analisi e Risoluzione del Layout Griglia Calendario
 
-### Causa della selezione errata:
-Nel mese di **Novembre 2026**, il 1° giorno del mese è una **Domenica** (`weekday = 6`).
-Nelle versioni precedenti (v1.4 e inferiori), la funzione `get_date_grid_coords()` calcolava il lunedì di riferimento sottraendo il giorno della settimana (`first_day - timedelta(days=6)` = **26 Ottobre**).
-Questo faceva presumere all'algoritmo che la prima riga visibile del calendario (Riga 0) contenesse l'intera settimana dal 26 Ottobre al 1° Novembre.
+### Struttura reale del calendario SCADA:
+Il calendario SCADA europeo/tedesco presenta colonne fisse da Lunedì a Domenica:
+`Mo=0, Di=1, Mi=2, Do=3, Fr=4, Sa=5, So=6`
 
-Tuttavia, nell'interfaccia SCADA Web Client / calendario europeo, quando si visualizza Novembre la **Riga 0 inizia con Lunedì 2 Novembre** (Settimana 45):
-- **Riga 0**: Lun 2 Nov – Mer 4 Nov – Dom 8 Nov
-- **Riga 1**: Lun 9 Nov – Mer 11 Nov – Dom 15 Nov
-- **Riga 2**: Lun 16 Nov – **Mer 18 Nov** – Dom 22 Nov  *(posizione reale di 18 Nov: Y = 616)*
-- **Riga 3**: Lun 23 Nov – **Mer 25 Nov** – Dom 29 Nov  *(posizione reale di 25 Nov: Y = 640)*
-
-A causa del calcolo basato sul 26 Ottobre, `row` per il 18 Novembre risultava:
-$$\text{delta} = (18\text{ Nov} - 26\text{ Ott}) = 23\text{ giorni} \implies \text{row} = 23 // 7 = \mathbf{3}$$
-Il software cliccava quindi alla **Riga 3** ($Y = 640$), dove sullo schermo si trova esattamente il **25 Novembre**, ovvero esattamente **una riga sotto (24.5 pixel più in basso)**.
+Per **Novembre 2026** (il cui 1° giorno è Domenica 1 Novembre):
+- La **Riga 0** del calendario visualizza i giorni a partire da **Lunedì 26 Ottobre** fino a **Domenica 1 Novembre** (colonna `So=6`, $Y=567$).
+- **Riga 1**: Lun 2 Nov – Dom 8 Nov ($Y=591$)
+- **Riga 2**: Lun 9 Nov – Dom 15 Nov ($Y=616$)  $\rightarrow$  *Gio 12 Nov: col 3, $Y=616$*
+- **Riga 3**: Lun 16 Nov – Dom 22 Nov ($Y=640$)  $\rightarrow$  *Mer 18 Nov: col 2, Gio 19 Nov: col 3, $Y=640$*
+- **Riga 4**: Lun 23 Nov – Dom 29 Nov ($Y=665$)  $\rightarrow$  *Mer 25 Nov: col 2, Gio 26 Nov: col 3, $Y=665$*
+- **Riga 5**: Lun 30 Nov – Dom 6 Dic ($Y=689$)
 
 ### Risoluzione in v1.5:
-1. **Correzione algoritmo griglia calendario**: se il mese inizia di domenica, la settimana della Riga 0 viene allineata al lunedì 2 Novembre, calcolando correttamente `row = 2` ($Y = 616$) per il 18 Novembre.
-2. **Nuova funzione Coordinate Manuali con Conferma Utente**: l'utente può registrare la posizione esatta della data con il nuovo comando **`Ctrl+Shift+S`** (non bloccato da Windows) oppure con il pulsante timer **`⏱️ Cattura (3s)`**. L'automazione visualizza a schermo la posizione catturata e chiede conferma prima di salvarla. Quando salvata, l'automazione **segue esclusivamente tali coordinate**, bypassando qualsiasi calcolo o ricerca visiva.
+1. **Algoritmo Griglia Dinamico Standard**: l'algoritmo calcola il lunedì della settimana del 1° del mese con:
+   `first_visible_monday = first_day - timedelta(days=first_day.weekday())`
+   - Per **12 Novembre** (Giovedì): `delta = 17` $\implies$ `row = 2, col = 3` $\rightarrow$ $(872, 616)$
+   - Per **18 Novembre** (Mercoledì): `delta = 23` $\implies$ `row = 3, col = 2` $\rightarrow$ $(845, 640)$
+   - Per **19 Novembre** (Giovedì): `delta = 24` $\implies$ `row = 3, col = 3` $\rightarrow$ $(872, 640)$
+   - Per **25 Novembre** (Mercoledì): `delta = 30` $\implies$ `row = 4, col = 2` $\rightarrow$ $(845, 665)$
+2. **Nuova funzione Coordinate Manuali con Conferma Utente**: se l'utente desidera forzare coordinate personalizzate per un giorno specifico, può premere **`Ctrl+Shift+S`** (o usare il pulsante timer **`⏱️ Cattura (3s)`**) nella GUI. Il programma mostra a schermo la posizione rilevata e chiede conferma modale prima di registrarla in `date_coordinates.json`. Se presente, l'automazione segue esclusivamente tale coordinata manuale.
 
 ---
 

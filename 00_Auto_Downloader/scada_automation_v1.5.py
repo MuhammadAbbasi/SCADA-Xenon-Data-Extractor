@@ -28,16 +28,15 @@ TRACKER_COEXISTENCE = True
 TRACKER_PAUSE_START_MINUTE = 25
 TRACKER_PAUSE_END_MINUTE = 40
 # v1.5 changelog:
-# - FIX: Date grid calculation bug when 1st of month is Sunday (e.g. November 2026).
-#   Previous formula subtracted 6 days, adding an entire phantom week of October (Oct 26-31)
-#   which shifted row calculations down by 1 row (24.5px), causing 18 Nov to select 25 Nov.
-#   Fixed get_date_grid_coords() so row 0 aligns with Monday Nov 2 (Week 45), mapping 18 Nov to row 2.
+# - FIX: Precise calendar grid layout: row 0 aligns with the Monday of the week
+#   containing the 1st of the month (e.g. 26 Oct for November 2026).
+#   Correctly maps 18 Nov (Mi) and 19 Nov (Do) to Row 3 (y=640), 12 Nov to Row 2 (y=616).
 # - FEATURE: Ctrl+Alt+. now PAUSES / RESUMES automation instead of aborting completely.
 #   Overlay reflects 'IN PAUSA' with yellow/orange badge, status notice, and button
 #   toggles to 'Riprendi ▶' to allow 1-click resumption.
-# - FEATURE: Manual Date Coordinates capture via GUI and global hotkey Ctrl+Alt+S.
+# - FEATURE: Manual Date Coordinates capture via GUI and global hotkey Ctrl+Shift+S (or Ctrl+Alt+S).
 #   User can choose target date in GUI, move cursor over SCADA calendar date, and press
-#   Ctrl+Alt+S to capture screen coordinates.
+#   hotkey or click '⏱️ Cattura (3s)' to capture screen coordinates with interactive confirmation.
 # - FEATURE: Coordinate persistence in 'date_coordinates.json'. Coordinates saved for
 #   any day persist across sessions and are used exclusively whenever that date is selected.
 # - FEATURE: Dedicated stop hotkey Ctrl+Alt+Q and overlay 'Stop ✕' button for full stop.
@@ -338,13 +337,13 @@ def _overlay_worker():
         # Title row: live phase tag + state badge (both follow the real pipeline state)
         title_row = tk.Frame(inner, bg=_C['accent'])
         title_row.pack(fill='x')
-        title_var = tk.StringVar(value=f"  SCADA v{__version__} — {current_phase}")
+        title_var = tk.StringVar(master=root, value=f"  SCADA v{__version__} — {current_phase}")
         tk.Label(
             title_row, textvariable=title_var,
             font=('Segoe UI', 10, 'bold'), fg=_C['white'], bg=_C['accent'],
             anchor='w'
         ).pack(side='left', pady=4, padx=6)
-        badge_var = tk.StringVar(value="PRONTO  ●")
+        badge_var = tk.StringVar(master=root, value="PRONTO  ●")
         badge_label = tk.Label(
             title_row, textvariable=badge_var,
             font=('Segoe UI', 9, 'bold'), fg='#aaaaaa', bg=_C['accent'],
@@ -356,7 +355,7 @@ def _overlay_worker():
         status_frame = tk.Frame(inner, bg=_C['panel'])
         status_frame.pack(fill='x', padx=8, pady=(4, 4))
 
-        status_var = tk.StringVar(value=current_status)
+        status_var = tk.StringVar(master=root, value=current_status)
         task_label = tk.Label(
             status_frame, textvariable=status_var,
             font=('Segoe UI', 9), fg=_C['yellow'], bg=_C['panel'],
@@ -435,7 +434,11 @@ def _overlay_worker():
 
         def check_stop():
             if stop_event.is_set():
-                root.destroy()
+                try:
+                    root.quit()
+                    root.destroy()
+                except Exception:
+                    pass
                 return
             root.after(200, check_stop)
 
@@ -875,48 +878,27 @@ def perform_scada_prep():
 def get_date_grid_coords(target_date):
     """
     Calculate screen (x, y) for a date cell using the calendar grid layout.
-    col: 0=Mo, 1=Di, 2=Mi, 3=Do, 4=Fr, 5=Sa, 6=So
+    The calendar starts on Monday (Mo) of the week containing the 1st of the month:
+      col: 0=Mo, 1=Di, 2=Mi, 3=Do, 4=Fr, 5=Sa, 6=So
 
-    Fix v1.5:
-    When the 1st of the month is a Sunday (first_day.weekday() == 6, e.g. November 2026):
-    The SCADA calendar does not display the entire prior week of October (Oct 26-31).
-    Instead, Row 0 starts on Monday Nov 2 (Week 45):
-    - Row 0: Nov 2 - Nov 8 (Nov 4 is Wednesday)
-    - Row 1: Nov 9 - Nov 15 (Nov 11 is Wednesday)
-    - Row 2: Nov 16 - Nov 22 (Nov 18 is Wednesday) -> row=2
-    - Row 3: Nov 23 - Nov 29 (Nov 25 is Wednesday) -> row=3
-    Previous v1.4 bug set first_visible_monday = Oct 26, which incorrectly computed row=3
-    for Nov 18, causing the click to land on Nov 25 (24.5px down).
+    Layout for November 2026 (Nov 1 is Sunday):
+      first_visible_monday = 2026-10-26 (Row 0, col 0)
+      Row 0: 26 Oct (Mo) -  1 Nov (So, col 6)
+      Row 1:  2 Nov (Mo) -  8 Nov (So)
+      Row 2:  9 Nov (Mo) - 15 Nov (So) -> Nov 11 is Mi (col 2), Nov 12 is Do (col 3)
+      Row 3: 16 Nov (Mo) - 22 Nov (So) -> Nov 18 is Mi (col 2), Nov 19 is Do (col 3)
+      Row 4: 23 Nov (Mo) - 29 Nov (So) -> Nov 25 is Mi (col 2), Nov 26 is Do (col 3)
+      Row 5: 30 Nov (Mo) -  6 Dec (So)
     """
     first_day = datetime.date(target_date.year, target_date.month, 1)
-    
-    if first_day.weekday() == 6:
-        # Month starts on Sunday (e.g. November 2026)
-        if target_date.day == 1:
-            col = 6
-            row = 0
-            x = CALENDAR_GRID_MONDAY_X + col * CALENDAR_CELL_W
-            y = CALENDAR_GRID_FIRST_ROW_Y + row * CALENDAR_CELL_H
-            print(f"Grid calc (Nov 1st Sunday): col={col}, row={row} -> ({int(x)}, {int(y)})")
-            return (int(x), int(y))
-        else:
-            first_visible_monday = first_day + datetime.timedelta(days=1)
-            delta = (target_date - first_visible_monday).days
-            row = delta // 7
-            col = delta % 7
-            x = CALENDAR_GRID_MONDAY_X + col * CALENDAR_CELL_W
-            y = CALENDAR_GRID_FIRST_ROW_Y + row * CALENDAR_CELL_H
-            print(f"Grid calc (Month starts on Sunday): first_monday={first_visible_monday}, delta={delta}, row={row}, col={col} -> ({int(x)}, {int(y)})")
-            return (int(x), int(y))
-    else:
-        first_visible_monday = first_day - datetime.timedelta(days=first_day.weekday())
-        delta = (target_date - first_visible_monday).days
-        row = delta // 7
-        col = delta % 7
-        x = CALENDAR_GRID_MONDAY_X + col * CALENDAR_CELL_W
-        y = CALENDAR_GRID_FIRST_ROW_Y + row * CALENDAR_CELL_H
-        print(f"Grid calc: first_monday={first_visible_monday}, delta={delta}, row={row}, col={col} -> ({int(x)}, {int(y)})")
-        return (int(x), int(y))
+    first_visible_monday = first_day - datetime.timedelta(days=first_day.weekday())
+    delta = (target_date - first_visible_monday).days
+    row = delta // 7
+    col = delta % 7
+    x = CALENDAR_GRID_MONDAY_X + col * CALENDAR_CELL_W
+    y = CALENDAR_GRID_FIRST_ROW_Y + row * CALENDAR_CELL_H
+    print(f"Grid calc: target={target_date.strftime('%Y-%m-%d')}, first_monday={first_visible_monday}, delta={delta}, row={row}, col={col} -> ({int(x)}, {int(y)})")
+    return (int(x), int(y))
 
 
 def is_file_locked(file_path):
@@ -1878,7 +1860,7 @@ def show_time_selection_dialog():
     s_hour_frame = tk.Frame(start_box, bg=_C['bg'])
     s_hour_frame.pack(side='right', padx=10)
     tk.Label(s_hour_frame, text="Ora Inizio:", font=('Segoe UI', 8), fg=_C['white'], bg=_C['bg']).pack(anchor='w')
-    start_hour_var = tk.IntVar(value=0)
+    start_hour_var = tk.IntVar(master=dialog, value=0)
 
     sh_ctrl = tk.Frame(s_hour_frame, bg=_C['panel'])
     sh_ctrl.pack(pady=2)
@@ -1930,7 +1912,7 @@ def show_time_selection_dialog():
     e_hour_frame = tk.Frame(end_box, bg=_C['bg'])
     e_hour_frame.pack(side='right', padx=10)
     tk.Label(e_hour_frame, text="Ora Fine:", font=('Segoe UI', 8), fg=_C['white'], bg=_C['bg']).pack(anchor='w')
-    end_hour_var = tk.IntVar(value=_default_end_hour)
+    end_hour_var = tk.IntVar(master=dialog, value=_default_end_hour)
 
     eh_ctrl = tk.Frame(e_hour_frame, bg=_C['panel'])
     eh_ctrl.pack(pady=2)
@@ -2034,7 +2016,7 @@ def show_time_selection_dialog():
     )
     manual_date_entry.pack(side='left', padx=(0, 8))
 
-    coord_info_var = tk.StringVar(value="Calcolo automatico")
+    coord_info_var = tk.StringVar(master=dialog, value="Calcolo automatico")
     coord_info_lbl = tk.Label(c_top_row, textvariable=coord_info_var, font=('Segoe UI', 8, 'bold'),
                               fg=_C['yellow'], bg=_C['bg'], anchor='w')
     coord_info_lbl.pack(side='left', fill='x', expand=True)
@@ -2070,7 +2052,7 @@ def show_time_selection_dialog():
     c_btn_row = tk.Frame(coord_box, bg=_C['bg'])
     c_btn_row.pack(fill='x', padx=6, pady=(2, 2))
 
-    record_status_var = tk.StringVar(value="Posiziona il mouse sulla data e premi Ctrl+Shift+S per registrare")
+    record_status_var = tk.StringVar(master=dialog, value="Posiziona il mouse sulla data e premi Ctrl+Shift+S per registrare")
 
     from tkinter import messagebox
 
@@ -2243,7 +2225,7 @@ def show_time_selection_dialog():
     )
     total_lbl.pack(padx=10, pady=8)
 
-    error_var = tk.StringVar()
+    error_var = tk.StringVar(master=dialog)
     error_label = tk.Label(body, textvariable=error_var, font=('Segoe UI', 9),
                            fg=_C['red'], bg=_C['bg'])
     error_label.pack(pady=(4, 0))
@@ -2318,14 +2300,22 @@ def show_time_selection_dialog():
             result[3] = e_h
             result[4] = continuous_var.get()
             result[5] = tracker_sync_var.get()
-            dialog.destroy()
+            try:
+                dialog.quit()
+                dialog.destroy()
+            except Exception:
+                pass
         except Exception as ex:
             error_var.set(str(ex))
 
     def on_cancel():
         global recording_gui_callback
         recording_gui_callback = None
-        dialog.destroy()
+        try:
+            dialog.quit()
+            dialog.destroy()
+        except Exception:
+            pass
 
     btn_frame = tk.Frame(dialog, bg=_C['bg'])
     btn_frame.pack(fill='x', padx=20, pady=(4, 16))
