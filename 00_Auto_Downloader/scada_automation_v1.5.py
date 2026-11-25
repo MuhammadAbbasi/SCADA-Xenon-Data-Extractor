@@ -28,9 +28,12 @@ TRACKER_COEXISTENCE = True
 TRACKER_PAUSE_START_MINUTE = 25
 TRACKER_PAUSE_END_MINUTE = 40
 # v1.5 changelog:
-# - FIX: Precise calendar grid layout: row 0 aligns with the Monday of the week
-#   containing the 1st of the month (e.g. 26 Oct for November 2026).
-#   Correctly maps 18 Nov (Mi) and 19 Nov (Do) to Row 3 (y=640), 12 Nov to Row 2 (y=616).
+# - FIX: Precise calendar grid layout calibrated directly on SCADA:
+#   Row height is 12.0 px/week (First Row Y=592):
+#   - 11/12 Nov (Row 2): Y = 616
+#   - 18/19 Nov (Row 3): Y = 628
+#   - 25/26 Nov (Row 4): Y = 640
+#   Automatically saves debug screenshots before/after click to debug_screenshots/.
 # - FEATURE: Ctrl+Alt+. now PAUSES / RESUMES automation instead of aborting completely.
 #   Overlay reflects 'IN PAUSA' with yellow/orange badge, status notice, and button
 #   toggles to 'Riprendi ▶' to allow 1-click resumption.
@@ -206,11 +209,13 @@ def delete_coordinate_override(date_str):
         except Exception:
             pass
 
-# Calendar grid layout for fallback coordinate calculation (measured directly from 1080p screenshot).
+# Calendar grid layout for coordinate calculation (empirically calibrated on SCADA screen):
+# Col 0 (Mo): 792, Col 2 (Mi): 845, Col 3 (Do): 872 (dx ~ 26.95 px/col)
+# Row 2 (12 Nov): 616, Row 3 (18/19 Nov): 628, Row 4 (25/26 Nov): 640 (dy = 12.0 px/row)
 CALENDAR_GRID_MONDAY_X  = 792   # x-center of the Monday (Mo) column
-CALENDAR_GRID_FIRST_ROW_Y = 567 # y-center of the first visible week row
+CALENDAR_GRID_FIRST_ROW_Y = 592 # y-center of the first visible week row (Row 0: 26 Oct - 1 Nov)
 CALENDAR_CELL_W = 26.95         # pixels per day column
-CALENDAR_CELL_H = 24.5          # pixels per week row
+CALENDAR_CELL_H = 12.0          # pixels per week row (12 px between successive weeks)
 
 # 12. Time Selection
 COORDS_TIME_SCROLL_UP = (1043, 547)
@@ -1207,9 +1212,27 @@ def process_hourly_report(target_date, target_hour):
                     pos = pyautogui.Point(gx, gy)
                     print(f"Grid fallback position: {pos}")
 
+        # Screenshot debug before click to inspect calendar coordinates
+        dbg_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "debug_screenshots")
+        try:
+            os.makedirs(dbg_dir, exist_ok=True)
+            shot_file = os.path.join(dbg_dir, f"calendar_before_click_{target_date.strftime('%Y%m%d')}_{target_hour:02d}.png")
+            # Capture calendar and surrounding area (x: 740..1020, y: 530..720)
+            pyautogui.screenshot(shot_file, region=(740, 530, 280, 190))
+        except Exception:
+            pass
+
         print(f"Clicking on date {target_date.day} at position {pos}")
         pyautogui.click(pos)
         time.sleep(0.5)
+
+        # Screenshot debug after click to inspect highlight
+        try:
+            shot_after = os.path.join(dbg_dir, f"calendar_after_click_{target_date.strftime('%Y%m%d')}_{target_hour:02d}.png")
+            pyautogui.screenshot(shot_after, region=(740, 530, 280, 190))
+            print(f"  [DEBUG] Screenshot calendario salvati in: debug_screenshots/")
+        except Exception:
+            pass
 
         # Step 11: Color Check
         print("=== Step 11: Color Verification ===")

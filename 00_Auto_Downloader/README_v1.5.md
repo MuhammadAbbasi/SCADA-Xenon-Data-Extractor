@@ -10,24 +10,26 @@ Software Python / Executable Windows per l'estrazione automatizzata dei report o
 
 ### Struttura reale del calendario SCADA:
 Il calendario SCADA europeo/tedesco presenta colonne fisse da Lunedì a Domenica:
-`Mo=0, Di=1, Mi=2, Do=3, Fr=4, Sa=5, So=6`
+`Mo=0, Di=1, Mi=2, Do=3, Fr=4, Sa=5, So=6` con passo $X \approx 26.95\text{ px}$.
 
-Per **Novembre 2026** (il cui 1° giorno è Domenica 1 Novembre):
-- La **Riga 0** del calendario visualizza i giorni a partire da **Lunedì 26 Ottobre** fino a **Domenica 1 Novembre** (colonna `So=6`, $Y=567$).
-- **Riga 1**: Lun 2 Nov – Dom 8 Nov ($Y=591$)
-- **Riga 2**: Lun 9 Nov – Dom 15 Nov ($Y=616$)  $\rightarrow$  *Gio 12 Nov: col 3, $Y=616$*
-- **Riga 3**: Lun 16 Nov – Dom 22 Nov ($Y=640$)  $\rightarrow$  *Mer 18 Nov: col 2, Gio 19 Nov: col 3, $Y=640$*
-- **Riga 4**: Lun 23 Nov – Dom 29 Nov ($Y=665$)  $\rightarrow$  *Mer 25 Nov: col 2, Gio 26 Nov: col 3, $Y=665$*
-- **Riga 5**: Lun 30 Nov – Dom 6 Dic ($Y=689$)
+L'interlinea tra settimane successive ($H$) è di **$12.0\text{ px}$** (e non 24.5 px, che saltava due settimane alla volta!):
+Per **Novembre 2026** (Riga 0 = 26 Ottobre, $Y = 592$):
+- **Riga 0**: Lun 26 Ott – Dom 1 Nov ($Y = 592$)
+- **Riga 1**: Lun 2 Nov – Dom 8 Nov ($Y = 604$)
+- **Riga 2**: Lun 9 Nov – Dom 15 Nov ($Y = 616$)  $\rightarrow$  *Mer 11 Nov: $(845, 616)$, Gio 12 Nov: $(872, 616)$*
+- **Riga 3**: Lun 16 Nov – Dom 22 Nov ($Y = 628$)  $\rightarrow$  **Mer 18 Nov: $(845, 628)$, Gio 19 Nov: $(872, 628)$**
+- **Riga 4**: Lun 23 Nov – Dom 29 Nov ($Y = 640$)  $\rightarrow$  *Mer 25 Nov: $(845, 640)$, Gio 26 Nov: $(872, 640)$*
+- **Riga 5**: Lun 30 Nov – Dom 6 Dic ($Y = 652$)
 
 ### Risoluzione in v1.5:
-1. **Algoritmo Griglia Dinamico Standard**: l'algoritmo calcola il lunedì della settimana del 1° del mese con:
-   `first_visible_monday = first_day - timedelta(days=first_day.weekday())`
-   - Per **12 Novembre** (Giovedì): `delta = 17` $\implies$ `row = 2, col = 3` $\rightarrow$ $(872, 616)$
-   - Per **18 Novembre** (Mercoledì): `delta = 23` $\implies$ `row = 3, col = 2` $\rightarrow$ $(845, 640)$
-   - Per **19 Novembre** (Giovedì): `delta = 24` $\implies$ `row = 3, col = 3` $\rightarrow$ $(872, 640)$
-   - Per **25 Novembre** (Mercoledì): `delta = 30` $\implies$ `row = 4, col = 2` $\rightarrow$ $(845, 665)$
-2. **Nuova funzione Coordinate Manuali con Conferma Utente**: se l'utente desidera forzare coordinate personalizzate per un giorno specifico, può premere **`Ctrl+Shift+S`** (o usare il pulsante timer **`⏱️ Cattura (3s)`**) nella GUI. Il programma mostra a schermo la posizione rilevata e chiede conferma modale prima di registrarla in `date_coordinates.json`. Se presente, l'automazione segue esclusivamente tale coordinata manuale.
+1. **Algoritmo Griglia Dinamico Calibrato**:
+   - Per **12 Novembre** (Giovedì): `row = 2, col = 3` $\rightarrow$ $(872, 616)$
+   - Per **18 Novembre** (Mercoledì): `row = 3, col = 2` $\rightarrow$ **$(845, 628)$**
+   - Per **19 Novembre** (Giovedì): `row = 3, col = 3` $\rightarrow$ **$(872, 628)$**
+   - Per **25 Novembre** (Mercoledì): `row = 4, col = 2` $\rightarrow$ $(845, 640)$
+   - Per **26 Novembre** (Giovedì): `row = 4, col = 3` $\rightarrow$ $(872, 640)$
+2. **Cattura Automatica Screenshot di Debug**: ad ogni clic di selezione data vengono salvati automaticamente gli screenshot prima e dopo il clic nella cartella `debug_screenshots/` per verificare visivamente l'evidenziazione della cella.
+3. **Funzione Coordinate Manuali con Conferma Utente**: l'utente può comunque registrare coordinate ad-hoc premendo **`Ctrl+Shift+S`** (o con il timer 3s nella GUI). Il programma chiede conferma modale prima di salvarle in `date_coordinates.json`.
 
 ---
 
