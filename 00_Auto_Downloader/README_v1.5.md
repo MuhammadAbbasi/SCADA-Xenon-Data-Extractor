@@ -8,28 +8,29 @@ Software Python / Executable Windows per l'estrazione automatizzata dei report o
 
 ## 🔍 Analisi e Risoluzione del Layout Griglia Calendario
 
-### Struttura reale del calendario SCADA:
-Il calendario SCADA europeo/tedesco presenta colonne fisse da Lunedì a Domenica:
-`Mo=0, Di=1, Mi=2, Do=3, Fr=4, Sa=5, So=6` con passo $X \approx 26.95\text{ px}$.
+### Struttura reale del calendario SCADA (Misurata direttamente dagli screenshot live):
+Il calendario SCADA europeo presenta colonne fisse da Lunedì a Domenica:
+`Mo=0, Di=1, Mi=2, Do=3, Fr=4, Sa=5, So=6` con passo colonna fisso $\Delta X = \mathbf{26.0\text{ px}}$.
+Le righe settimanali hanno un'interlinea fissa $\Delta Y = \mathbf{20.0\text{ px/riga}}$ (con Riga 0 centrata a $Y = 567$).
 
-L'interlinea tra settimane successive ($H$) è di **$12.0\text{ px}$** (e non 24.5 px, che saltava due settimane alla volta!):
-Per **Novembre 2026** (Riga 0 = 26 Ottobre, $Y = 592$):
-- **Riga 0**: Lun 26 Ott – Dom 1 Nov ($Y = 592$)
-- **Riga 1**: Lun 2 Nov – Dom 8 Nov ($Y = 604$)
-- **Riga 2**: Lun 9 Nov – Dom 15 Nov ($Y = 616$)  $\rightarrow$  *Mer 11 Nov: $(845, 616)$, Gio 12 Nov: $(872, 616)$*
-- **Riga 3**: Lun 16 Nov – Dom 22 Nov ($Y = 628$)  $\rightarrow$  **Mer 18 Nov: $(845, 628)$, Gio 19 Nov: $(872, 628)$**
-- **Riga 4**: Lun 23 Nov – Dom 29 Nov ($Y = 640$)  $\rightarrow$  *Mer 25 Nov: $(845, 640)$, Gio 26 Nov: $(872, 640)$*
-- **Riga 5**: Lun 30 Nov – Dom 6 Dic ($Y = 652$)
+Coordinate esatte dei centri cella per **Novembre 2026**:
+- **Riga 0**: Lun 26 Ott – Dom 1 Nov ($Y = 567$)
+- **Riga 1**: Lun 2 Nov – Dom 8 Nov ($Y = 587$)
+- **Riga 2**: Lun 9 Nov – Dom 15 Nov ($Y = 607$)  $\rightarrow$  *Gio 12 Nov: $(872, 607)$, Ven 13 Nov: $(898, 607)$*
+- **Riga 3**: Lun 16 Nov – Dom 22 Nov ($Y = 627$)  $\rightarrow$  **Mer 18 Nov: $(846, 627)$, Gio 19 Nov: $(872, 627)$, Ven 20 Nov: $(898, 627)$**
+- **Riga 4**: Lun 23 Nov – Dom 29 Nov ($Y = 647$)  $\rightarrow$  *Mer 25 Nov: $(846, 647)$, Gio 26 Nov: $(872, 647)$*
+- **Riga 5**: Lun 30 Nov – Dom 6 Dic ($Y = 667$)
 
-### Risoluzione in v1.5:
-1. **Algoritmo Griglia Dinamico Calibrato**:
-   - Per **12 Novembre** (Giovedì): `row = 2, col = 3` $\rightarrow$ $(872, 616)$
-   - Per **18 Novembre** (Mercoledì): `row = 3, col = 2` $\rightarrow$ **$(845, 628)$**
-   - Per **19 Novembre** (Giovedì): `row = 3, col = 3` $\rightarrow$ **$(872, 628)$**
-   - Per **25 Novembre** (Mercoledì): `row = 4, col = 2` $\rightarrow$ $(845, 640)$
-   - Per **26 Novembre** (Giovedì): `row = 4, col = 3` $\rightarrow$ $(872, 640)$
-2. **Cattura Automatica Screenshot di Debug**: ad ogni clic di selezione data vengono salvati automaticamente gli screenshot prima e dopo il clic nella cartella `debug_screenshots/` per verificare visivamente l'evidenziazione della cella.
-3. **Funzione Coordinate Manuali con Conferma Utente**: l'utente può comunque registrare coordinate ad-hoc premendo **`Ctrl+Shift+S`** (o con il timer 3s nella GUI). Il programma chiede conferma modale prima di salvarle in `date_coordinates.json`.
+### Risoluzione e Verifiche in v1.5:
+1. **Algoritmo Griglia Dinamico Standard**:
+   `X = 794 + col * 26.0`
+   `Y = 567 + row * 20.0`
+   - **18 Novembre** (Mercoledì): `row = 3, col = 2` $\rightarrow$ **$(846, 627)$**
+   - **19 Novembre** (Giovedì): `row = 3, col = 3` $\rightarrow$ **$(872, 627)$** *(Verificato a schermo: file `19_11_2026_*.csv` scaricati con successo)*
+   - **20 Novembre** (Venerdì): `row = 3, col = 4` $\rightarrow$ **$(898, 627)$** *(invece di $(898, 607)$ che selezionava il 13)*
+2. **Correzione Verifica Colore (Step 11)**:
+   In SCADA Web Client, una data selezionata inverte il background in blu scuro/nero (luminosità media < 130). Il precedente messaggio ingannevole `"Detected: Black text (unselected)"` interpretava erroneamente il background scuro come testo non selezionato. Ora rileva correttamente lo stato di selezione.
+3. **Screenshot di Debug**: ogni ciclo salva gli screenshot in `debug_screenshots/` prima e dopo il click.
 
 ---
 

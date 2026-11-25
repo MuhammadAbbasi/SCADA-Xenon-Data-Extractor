@@ -28,11 +28,13 @@ TRACKER_COEXISTENCE = True
 TRACKER_PAUSE_START_MINUTE = 25
 TRACKER_PAUSE_END_MINUTE = 40
 # v1.5 changelog:
-# - FIX: Precise calendar grid layout calibrated directly on SCADA:
-#   Row height is 12.0 px/week (First Row Y=592):
-#   - 11/12 Nov (Row 2): Y = 616
-#   - 18/19 Nov (Row 3): Y = 628
-#   - 25/26 Nov (Row 4): Y = 640
+# - FIX: Precise calendar grid layout measured directly from live SCADA screenshot:
+#   Col step dx = 26.0 px (Mo=794, Di=820, Mi=846, Do=872, Fr=898, Sa=924, So=950)
+#   Row step dy = 20.0 px (Row 0: 567, Row 1: 587, Row 2: 607, Row 3: 627, Row 4: 647)
+#   - 12/13 Nov (Row 2): Y = 607
+#   - 18/19/20 Nov (Row 3): Y = 627 (18 Nov Mi: 846, 19 Nov Do: 872, 20 Nov Fr: 898)
+#   - 25/26 Nov (Row 4): Y = 647 (25 Nov Mi: 846, 26 Nov Do: 872)
+#   Fix Step 11 color check: correctly detects dark background as SELECTED date.
 #   Automatically saves debug screenshots before/after click to debug_screenshots/.
 # - FEATURE: Ctrl+Alt+. now PAUSES / RESUMES automation instead of aborting completely.
 #   Overlay reflects 'IN PAUSA' with yellow/orange badge, status notice, and button
@@ -209,13 +211,13 @@ def delete_coordinate_override(date_str):
         except Exception:
             pass
 
-# Calendar grid layout for coordinate calculation (empirically calibrated on SCADA screen):
-# Col 0 (Mo): 792, Col 2 (Mi): 845, Col 3 (Do): 872 (dx ~ 26.95 px/col)
-# Row 2 (12 Nov): 616, Row 3 (18/19 Nov): 628, Row 4 (25/26 Nov): 640 (dy = 12.0 px/row)
-CALENDAR_GRID_MONDAY_X  = 792   # x-center of the Monday (Mo) column
-CALENDAR_GRID_FIRST_ROW_Y = 592 # y-center of the first visible week row (Row 0: 26 Oct - 1 Nov)
-CALENDAR_CELL_W = 26.95         # pixels per day column
-CALENDAR_CELL_H = 12.0          # pixels per week row (12 px between successive weeks)
+# Calendar grid layout for coordinate calculation (measured directly from live SCADA screenshots):
+# Columns (Mo..So): 794, 820, 846, 872, 898, 924, 950 (dx = 26.0 px/col)
+# Rows (R0..R5): 567, 587, 607, 627, 647, 667 (dy = 20.0 px/row)
+CALENDAR_GRID_MONDAY_X  = 794   # x-center of the Monday (Mo) column
+CALENDAR_GRID_FIRST_ROW_Y = 567 # y-center of the first visible week row (Row 0: 26 Oct - 1 Nov)
+CALENDAR_CELL_W = 26.0          # pixels per day column
+CALENDAR_CELL_H = 20.0          # pixels per week row (exactly 20 px between successive weeks)
 
 # 12. Time Selection
 COORDS_TIME_SCROLL_UP = (1043, 547)
@@ -778,30 +780,23 @@ def get_date_override_coords(target_date):
     return DATE_COORDINATE_OVERRIDES.get(date_str)
 
 def check_color_is_black_bg_white_text(x, y):
-    """Verify the clicked position has the expected color (for debugging)."""
+    """Verify the clicked position has the expected selection color (for debugging)."""
     try:
         x, y = int(x), int(y)
-        # Capture a small region around the click point
         region = (x-5, y-5, 10, 10)  # 10x10 pixel region
         screenshot = pyautogui.screenshot(region=region)
         img = np.array(screenshot)
+        center_color = img[5, 5]
+        mean_brightness = float(np.mean(img))
+        print(f"Color at ({x},{y}): RGB{center_color} (mean brightness: {mean_brightness:.1f})")
         
-        # Get the color at the center
-        center_color = img[5, 5]  # RGB tuple
-        
-        print(f"Color at ({x},{y}): RGB{center_color}")
-        
-        # Expected: Black text on white BG → RGB close to (0,0,0) or (255,255,255)
-        # Selected: White text on blue BG → RGB close to (255,255,255) or (0,120,215)
-        
-        # Simple check: if mostly white or black, assume correct
-        avg = sum(center_color) / 3
-        if avg < 50:  # Dark (black text)
-            print("Detected: Black text (unselected)")
-        elif avg > 200:  # Light (white text)
-            print("Detected: White text (selected)")
+        # SCADA Web Client date selection:
+        # Unselected cell has white background (mean > 160).
+        # Selected cell has dark navy/black background (mean < 130).
+        if mean_brightness < 130:
+            print("Detected: Dark background (SELECTED - cell correctly highlighted)")
         else:
-            print("Warning: Unexpected color, may be wrong selection")
+            print("Detected: Light background (UNSELECTED)")
     except Exception as e:
         print(f"Color check failed: {e}")
 
