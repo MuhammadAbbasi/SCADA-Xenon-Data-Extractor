@@ -6,6 +6,16 @@ import time
 import shutil
 import threading
 import tkinter as tk
+try:
+    _orig_var_del = tk.Variable.__del__
+    def _safe_var_del(self):
+        try:
+            _orig_var_del(self)
+        except Exception:
+            pass
+    tk.Variable.__del__ = _safe_var_del
+except Exception:
+    pass
 from tkinter import simpledialog
 from tkcalendar import DateEntry
 import cv2
@@ -13,6 +23,8 @@ import numpy as np
 import pyautogui
 import pygetwindow as gw
 import json
+import calendar_reader  # reads the zenon calendar layout from the screen (v1.6)
+import scada_lock  # one SCADA user at a time (shared with SCADA Tracker Sync)
 try:
     import keyboard as kb_lib
     KEYBOARD_AVAILABLE = True
@@ -23,10 +35,20 @@ except ImportError:
 __version__ = "1.5"
 VERIFY_AND_BACKUP = False
 GRID_FIRST = True
+# Read the calendar from the screen (header, week rows, black/grey days) to find
+# the exact cell, verify month/year and confirm the highlight. Falls back to the
+# fixed grid below only if the calendar cannot be recognised at all.
+USE_LAYOUT_READER = True
+USE_MANUAL_DATE_COORDS = False
 TEST_DATE = None
 TRACKER_COEXISTENCE = True
 TRACKER_PAUSE_START_MINUTE = 25
 TRACKER_PAUSE_END_MINUTE = 40
+# TRACKER_COEXISTENCE now uses the shared SCADA lock (scada_lock.py) instead of the
+# fixed HH:25-HH:40 window: SCADA is taken per report and released between reports
+# and while waiting/paused, so SCADA Tracker Sync (HH:00 / HH:30, priority) gets it
+# as soon as the current report is finished.  The PAUSE_* minutes are no longer used.
+SCADA_MUTEX = scada_lock.ScadaLock(f"Auto Downloader v{__version__}")
 # v1.5 changelog:
 # - FIX: Precise calendar grid layout measured directly from live SCADA screenshot:
 #   Col step dx = 26.0 px (Mo=794, Di=820, Mi=846, Do=872, Fr=898, Sa=924, So=950)
@@ -68,6 +90,8 @@ pause_event = threading.Event()  # v1.5: Set when paused, Clear when running
 # Active target date for Ctrl+Alt+S coordinate recording & GUI callback
 active_recording_date = None
 recording_gui_callback = None
+_confirm_dialog_active = False
+_last_record_trigger_time = 0.0
 
 # --- Configuration ---
 # PATHS & DELAYS (User to configure these if needed)
@@ -211,13 +235,12 @@ def delete_coordinate_override(date_str):
         except Exception:
             pass
 
-# Calendar grid layout for coordinate calculation (measured directly from live SCADA screenshots):
-# Columns (Mo..So): 794, 820, 846, 872, 898, 924, 950 (dx = 26.0 px/col)
-# Rows (R0..R5): 567, 587, 607, 627, 647, 667 (dy = 20.0 px/row)
-CALENDAR_GRID_MONDAY_X  = 794   # x-center of the Monday (Mo) column
-CALENDAR_GRID_FIRST_ROW_Y = 567 # y-center of the first visible week row (Row 0: 26 Oct - 1 Nov)
-CALENDAR_CELL_W = 26.0          # pixels per day column
-CALENDAR_CELL_H = 20.0          # pixels per week row (exactly 20 px between successive weeks)
+# Calendar grid layout for coordinate calculation (empirically calibrated across all 30 days):
+# Linear regression on full 30-day calibration set yields RMS error of 0.71 px (max error 2 px).
+CALENDAR_GRID_MONDAY_X  = 795.0  # x-center of the Monday (Mo) column
+CALENDAR_GRID_FIRST_ROW_Y = 568.6 # y-center of the first visible week row (Row 0: 26 Oct - 1 Nov)
+CALENDAR_CELL_W = 25.92          # pixels per day column
+CALENDAR_CELL_H = 19.79          # pixels per week row
 
 # 12. Time Selection
 COORDS_TIME_SCROLL_UP = (1043, 547)
@@ -256,6 +279,72 @@ COORDS_FILE_SAVE_DIALOG_FILENAME = (1140, 700)
 COORDS_FILE_SAVE_DIALOG_SAVE_BUTTON = (1267, 702)
 COORDS_FILE_SAVE_DIALOG_CLOSE_BUTTON = (867, 588)
 
+BUTTON_COORDINATES_FILE = os.path.join(BASE_DIR, "button_coordinates.json")
+
+def load_button_coordinates():
+    """Load button coordinate overrides from JSON if present."""
+    global COORDS_ANALISI, COORDS_SELEZIONE_INTERVALLO_DROPDOWN, COORDS_SELEZIONE_INTERVALLO_SCROLL_UP
+    global COORDS_SELEZIONE_INTERVALLO_ORA, COORDS_FILTER_WINDOW_OK_BUTTON, COORDS_MONTH_DROPDOWN
+    global COORDS_YEAR_DROPDOWN, COORDS_TIME_SCROLL_UP, COORDS_TIME_SCROLL_DOWN
+    global COORDS_TIME_SELECTION_BASE, COORDS_TIME_SELECTION_0000, COORDS_ESPORTA_DATI_BUTTON
+    global COORDS_FILE_SAVE_DIALOG_FILENAME, COORDS_FILE_SAVE_DIALOG_SAVE_BUTTON, COORDS_FILE_SAVE_DIALOG_CLOSE_BUTTON
+    global CALENDAR_GRID_MONDAY_X, CALENDAR_GRID_FIRST_ROW_Y, CALENDAR_CELL_W, CALENDAR_CELL_H
+
+    candidates = [
+        BUTTON_COORDINATES_FILE,
+        os.path.join(os.path.expanduser("~"), ".scada_button_coordinates.json")
+    ]
+    p = None
+    for cand in candidates:
+        if os.path.exists(cand):
+            p = cand
+            break
+    if not p:
+        return
+
+    try:
+        with open(p, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+        count = 0
+        mapping = {
+            "analisi": "COORDS_ANALISI",
+            "interval_dropdown": "COORDS_SELEZIONE_INTERVALLO_DROPDOWN",
+            "interval_scroll_up": "COORDS_SELEZIONE_INTERVALLO_SCROLL_UP",
+            "interval_ora": "COORDS_SELEZIONE_INTERVALLO_ORA",
+            "filter_ok": "COORDS_FILTER_WINDOW_OK_BUTTON",
+            "month_dropdown": "COORDS_MONTH_DROPDOWN",
+            "year_dropdown": "COORDS_YEAR_DROPDOWN",
+            "time_scroll_up": "COORDS_TIME_SCROLL_UP",
+            "time_scroll_down": "COORDS_TIME_SCROLL_DOWN",
+            "time_selection_base": "COORDS_TIME_SELECTION_BASE",
+            "time_selection_0000": "COORDS_TIME_SELECTION_0000",
+            "esporta_dati": "COORDS_ESPORTA_DATI_BUTTON",
+            "save_dialog_filename": "COORDS_FILE_SAVE_DIALOG_FILENAME",
+            "save_dialog_save": "COORDS_FILE_SAVE_DIALOG_SAVE_BUTTON",
+            "save_dialog_close": "COORDS_FILE_SAVE_DIALOG_CLOSE_BUTTON",
+        }
+        for k, var_name in mapping.items():
+            if k in data and isinstance(data[k], (list, tuple)) and len(data[k]) == 2:
+                globals()[var_name] = (int(data[k][0]), int(data[k][1]))
+                count += 1
+        
+        if "calendar_grid" in data and isinstance(data["calendar_grid"], dict):
+            cg = data["calendar_grid"]
+            if "monday_x" in cg:
+                CALENDAR_GRID_MONDAY_X = float(cg["monday_x"])
+            if "first_row_y" in cg:
+                CALENDAR_GRID_FIRST_ROW_Y = float(cg["first_row_y"])
+            if "cell_w" in cg:
+                CALENDAR_CELL_W = float(cg["cell_w"])
+            if "cell_h" in cg:
+                CALENDAR_CELL_H = float(cg["cell_h"])
+            print(f"[Config] Griglia calendario caricata da profilo: Mo_X={CALENDAR_GRID_MONDAY_X}, R0_Y={CALENDAR_GRID_FIRST_ROW_Y}, dX={CALENDAR_CELL_W}, dY={CALENDAR_CELL_H}")
+
+        if count > 0:
+            print(f"[Config] Caricate {count} coordinate pulsanti personalizzate da {p}")
+    except Exception as e:
+        print(f"[Config] Errore caricamento coordinate pulsanti da {p}: {e}")
+
 
 
 # Time to wait between actions
@@ -267,15 +356,24 @@ DELAY_CLOSE_SAVE = 20
 # File size and download completion configuration
 EXPECTED_FILE_SIZE_MB = 530           # Usually tracker report is around ~530MB (520-550MB)
 MIN_FILE_SIZE_THRESHOLD_MB = 480      # Lower threshold to consider file in target completed range
-STABLE_CHECK_SECONDS = 15             # Seconds size must remain identical to confirm write completion
+STABLE_CHECK_SECONDS = 3              # Seconds size must remain identical (plus file unlocked) to confirm write completion
 SAVE_MAX_IDLE_TIMEOUT = 600           # Max seconds of NO size increase before declaring timeout
-DELAY_POST_SAVE = 7.0                 # Seconds to wait after saving file before next action
+DELAY_POST_SAVE = 2.0                 # Seconds to wait after saving file before next action
 
 # --- v1.2 unified clock rule ---
 # SCADA hourly data for hour H is complete/available at (H+1):05 (grace lag for generation).
 AVAILABILITY_LAG_MINUTES = 5
 # Progress chunk for the data-load wait (same total as DELAY_LOAD_DATA, interruptible).
 LOAD_POLL_SECONDS = 5
+# v1.6 smart data-load wait: watch the SCADA main area and continue as soon as
+# the screen has changed (data shown) and then stayed still. DELAY_LOAD_DATA
+# remains the maximum. Set SMART_LOAD_WAIT = False for the old fixed wait.
+SMART_LOAD_WAIT = True
+LOAD_WATCH_REGION = (0, 130, 1762, 844)   # zenon main frame (excludes top/bottom nav bars)
+LOAD_MIN_SECONDS = 5           # never continue earlier than this
+LOAD_STABLE_SECONDS = 5        # screen must be still this long
+LOAD_CHANGED_FRACTION = 0.01   # >1% of pixels differ from the start frame = data appeared
+LOAD_STILL_FRACTION = 0.002    # <0.2% differ between frames = still (ignores small blinking icons)
 # Continuous-mode retry bound for the SAME hour (0 = retry forever, default).
 MAX_CONTINUOUS_RETRIES = 0
 
@@ -321,18 +419,40 @@ _C = {
     'border':  '#1e6f9f',
 }
 
+_overlay_root = None
+
+def bring_overlay_to_front():
+    """Bring overlay window to front and reset to top-left if off-screen."""
+    global _overlay_root
+    if _overlay_root:
+        try:
+            _overlay_root.deiconify()
+            _overlay_root.attributes('-topmost', True)
+            _overlay_root.lift()
+            _overlay_root.focus_force()
+            print("[Overlay] Pannello riportato in primo piano.")
+        except Exception:
+            pass
+
 def _overlay_worker():
     """Draws a professional status overlay (Italian) with current task information."""
+    global _overlay_root
     try:
         root = tk.Tk()
-        root.overrideredirect(True)
+        _overlay_root = root
+        root.title(f"SCADA v{__version__} - Pannello Stato")
         root.attributes('-topmost', True)
-        root.attributes('-alpha', 0.93)
+        root.attributes('-toolwindow', True)
 
-        OW, OH = 520, 125
+        OW, OH = 520, 130
         sw = root.winfo_screenwidth()
-        root.geometry(f"{OW}x{OH}+{sw - OW - 20}+20")
+        sh = root.winfo_screenheight()
+        # Default to Top-Left (20, 20) so it does NOT cover SCADA tabs/buttons on the right (X > 900)
+        pos_x = 20
+        pos_y = 20
+        root.geometry(f"{OW}x{OH}+{pos_x}+{pos_y}")
         root.configure(bg=_C['bg'])
+        root.lift()
 
         # Rounded-look outer container
         outer = tk.Frame(root, bg=_C['accent'], bd=0)
@@ -341,15 +461,34 @@ def _overlay_worker():
         inner = tk.Frame(outer, bg=_C['panel'], bd=0)
         inner.pack(fill='both', expand=True, padx=1, pady=1)
 
+        # Enable mouse dragging to reposition anywhere across any monitor
+        def _start_drag(e):
+            root._mouse_x = e.x_root
+            root._mouse_y = e.y_root
+            root._win_x = root.winfo_x()
+            root._win_y = root.winfo_y()
+
+        def _on_drag(e):
+            dx = e.x_root - getattr(root, '_mouse_x', e.x_root)
+            dy = e.y_root - getattr(root, '_mouse_y', e.y_root)
+            root.geometry(f"+{getattr(root, '_win_x', 20) + dx}+{getattr(root, '_win_y', 20) + dy}")
+
         # Title row: live phase tag + state badge (both follow the real pipeline state)
         title_row = tk.Frame(inner, bg=_C['accent'])
         title_row.pack(fill='x')
+        title_row.bind('<Button-1>', _start_drag)
+        title_row.bind('<B1-Motion>', _on_drag)
+
         title_var = tk.StringVar(master=root, value=f"  SCADA v{__version__} — {current_phase}")
-        tk.Label(
+        title_lbl = tk.Label(
             title_row, textvariable=title_var,
             font=('Segoe UI', 10, 'bold'), fg=_C['white'], bg=_C['accent'],
             anchor='w'
-        ).pack(side='left', pady=4, padx=6)
+        )
+        title_lbl.pack(side='left', pady=4, padx=6)
+        title_lbl.bind('<Button-1>', _start_drag)
+        title_lbl.bind('<B1-Motion>', _on_drag)
+
         badge_var = tk.StringVar(master=root, value="PRONTO  ●")
         badge_label = tk.Label(
             title_row, textvariable=badge_var,
@@ -361,6 +500,8 @@ def _overlay_worker():
         # Status text & Avanti button row
         status_frame = tk.Frame(inner, bg=_C['panel'])
         status_frame.pack(fill='x', padx=8, pady=(4, 4))
+        status_frame.bind('<Button-1>', _start_drag)
+        status_frame.bind('<B1-Motion>', _on_drag)
 
         status_var = tk.StringVar(master=root, value=current_status)
         task_label = tk.Label(
@@ -369,6 +510,8 @@ def _overlay_worker():
             wraplength=385, justify='left', anchor='w'
         )
         task_label.pack(side='left', fill='both', expand=True)
+        task_label.bind('<Button-1>', _start_drag)
+        task_label.bind('<B1-Motion>', _on_drag)
 
         def on_avanti_click():
             global current_status
@@ -437,6 +580,11 @@ def _overlay_worker():
                 badge_label.configure(foreground=fg)
                 avanti_btn.configure(text="Avanti >>", bg=_C['accent'], fg='#ffffff')
             status_var.set(current_status)
+            try:
+                root.lift()
+                root.attributes('-topmost', True)
+            except Exception:
+                pass
             root.after(800, refresh_overlay)
 
         def check_stop():
@@ -470,6 +618,8 @@ def wait_if_paused():
         return True
 
     print("\n[PAUSA] Automazione in pausa (Ctrl+Alt+.). Premi Ctrl+Alt+. o 'Riprendi ▶' nell'overlay per proseguire.")
+    had_scada = SCADA_MUTEX.held
+    SCADA_MUTEX.release()          # let other SCADA programs run while paused
     saved_phase = current_phase
     saved_state = phase_state
     set_phase("IN PAUSA", "pause", "Automazione in pausa (Ctrl+Alt+.). In attesa di ripresa...")
@@ -481,6 +631,8 @@ def wait_if_paused():
         return False
 
     print("\n[RIPRESA] Ripresa dell'automazione...")
+    if had_scada and not wait_for_tracker_coexistence_if_needed("ripresa dopo pausa"):
+        return False
     set_phase(saved_phase if saved_phase != "IN PAUSA" else "ATTIVO",
               saved_state if saved_state != "pause" else "run",
               "Automazione ripresa. Continuazione...")
@@ -512,6 +664,13 @@ def start_hotkey_listener():
         pause_event.clear()
 
     def _record_coord():
+        global _confirm_dialog_active, _last_record_trigger_time
+        now = time.time()
+        # Debounce: prevent rapid multiple triggers within 1.5s or while dialog is already open
+        if _confirm_dialog_active or (now - _last_record_trigger_time < 1.5):
+            return
+        _last_record_trigger_time = now
+
         try:
             pos = pyautogui.position()
             target_d = active_recording_date or datetime.date.today()
@@ -532,15 +691,17 @@ def start_hotkey_listener():
 
     try:
         kb_lib.add_hotkey('ctrl+alt+.', _toggle_pause)
+        # Note: register only lowercase 'ctrl+shift+s' (uppercase 'ctrl+shift+S' caused duplicate firing)
         kb_lib.add_hotkey('ctrl+shift+s', _record_coord)
-        kb_lib.add_hotkey('ctrl+shift+S', _record_coord)
         kb_lib.add_hotkey('ctrl+alt+s', _record_coord)
         kb_lib.add_hotkey('ctrl+alt+q', _stop)
+        kb_lib.add_hotkey('ctrl+alt+o', bring_overlay_to_front)
         print("[Hotkey] Hotkey registrate con successo:")
         print("  - Ctrl+Alt+.   : Pausa / Riprendi automazione")
         print("  - Ctrl+Shift+S : Registra coordinate mouse per la data target")
         print("  - Ctrl+Alt+S   : Registra coordinate mouse (alternativa)")
         print("  - Ctrl+Alt+Q   : Arresto completo automazione")
+        print("  - Ctrl+Alt+O   : Riporta pannello overlay in primo piano")
     except Exception as e:
         print(f"[Hotkey] Registrazione hotkey non riuscita: {e}")
 
@@ -780,25 +941,29 @@ def get_date_override_coords(target_date):
     return DATE_COORDINATE_OVERRIDES.get(date_str)
 
 def check_color_is_black_bg_white_text(x, y):
-    """Verify the clicked position has the expected selection color (for debugging)."""
+    """Verify the clicked position has the expected dark selection highlight.
+    Returns True if selected (dark background), False if unselected, or None on error."""
     try:
         x, y = int(x), int(y)
-        region = (x-5, y-5, 10, 10)  # 10x10 pixel region
+        region = (x - 5, y - 5, 10, 10)  # 10x10 pixel region
         screenshot = pyautogui.screenshot(region=region)
         img = np.array(screenshot)
         center_color = img[5, 5]
         mean_brightness = float(np.mean(img))
         print(f"Color at ({x},{y}): RGB{center_color} (mean brightness: {mean_brightness:.1f})")
-        
+
         # SCADA Web Client date selection:
-        # Unselected cell has white background (mean > 160).
-        # Selected cell has dark navy/black background (mean < 130).
-        if mean_brightness < 130:
-            print("Detected: Dark background (SELECTED - cell correctly highlighted)")
+        # Unselected cell has white/light-grey background (mean > 190).
+        # Selected cell has dark navy/black (< 130) or SCADA blue (~130-150) background.
+        if mean_brightness < 170:
+            print("Detected: Dark/Blue background (SELECTED - cell correctly highlighted)")
+            return True
         else:
             print("Detected: Light background (UNSELECTED)")
+            return False
     except Exception as e:
         print(f"Color check failed: {e}")
+        return None
 
 def perform_initial_setup():
     """Execute Steps 1-2 (Initial Setup to reach 'Ora' selection)."""
@@ -895,10 +1060,10 @@ def get_date_grid_coords(target_date):
     delta = (target_date - first_visible_monday).days
     row = delta // 7
     col = delta % 7
-    x = CALENDAR_GRID_MONDAY_X + col * CALENDAR_CELL_W
-    y = CALENDAR_GRID_FIRST_ROW_Y + row * CALENDAR_CELL_H
-    print(f"Grid calc: target={target_date.strftime('%Y-%m-%d')}, first_monday={first_visible_monday}, delta={delta}, row={row}, col={col} -> ({int(x)}, {int(y)})")
-    return (int(x), int(y))
+    x = int(round(CALENDAR_GRID_MONDAY_X + col * CALENDAR_CELL_W))
+    y = int(round(CALENDAR_GRID_FIRST_ROW_Y + row * CALENDAR_CELL_H))
+    print(f"Grid calc: target={target_date.strftime('%Y-%m-%d')}, first_monday={first_visible_monday}, delta={delta}, row={row}, col={col} -> ({x}, {y})")
+    return (x, y)
 
 
 def is_file_locked(file_path):
@@ -1120,57 +1285,129 @@ def process_hourly_report(target_date, target_hour):
 
     # Calendar window should be open (or opens after ORA selection)
     
-    print("=== Step 7: Click Month Dropdown ===")
-    current_status = "Selezione mese..."
-    pyautogui.click(COORDS_MONTH_DROPDOWN)
-    time.sleep(0.5)
-
-    print(f"=== Step 8: Select Month ({target_date.month}) ===")
-    month_coords = MONTH_COORDS.get(target_date.month)
-    if month_coords:
-        pyautogui.click(month_coords)
-    else:
-        current_status = f"Errore: coordinate non trovate per mese {target_date.month}"
-        print(f"Error: No coords for month {target_date.month}")
-        return False
-    time.sleep(0.5)
-
-    print("=== Step 9: Select Year ===")
-    current_status = "Selezione anno..."
-    if (target_date.year != datetime.date.today().year):
-        pyautogui.click(COORDS_YEAR_DROPDOWN)
+    # Steps 7-9 (month + year), verified by reading the calendar layout.
+    # If the calendar shows the wrong month/year, the selection is repeated once.
+    layout_xy = None      # (x, y) of the target day read from the screen
+    layout_readable = False
+    # v1.6: if the calendar already shows the target day highlighted (e.g. the
+    # previous hour was the same day), skip month/year/day selection entirely.
+    already_selected = bool(USE_LAYOUT_READER and calendar_reader.is_date_selected(target_date))
+    if already_selected:
+        print(f"  [LAYOUT] {target_date} già selezionato nel calendario: salto passi 7-11.")
+    for month_attempt in range(0 if already_selected else 2):
+        print("=== Step 7: Click Month Dropdown ===")
+        current_status = "Selezione mese..."
+        pyautogui.click(COORDS_MONTH_DROPDOWN)
         time.sleep(0.5)
-        
-        print("Scrolling Year to bottom (40 clicks)...")
-        for _ in range(40):
-            pyautogui.click(COORDS_YEAR_SCROLL_DOWN)
-            time.sleep(0.02) # Fast scroll
-        
-        year_coords = YEAR_COORDS.get(target_date.year)
-        if year_coords:
-            print(f"Clicking Year {target_date.year}")
-            pyautogui.click(year_coords)
+
+        print(f"=== Step 8: Select Month ({target_date.month}) ===")
+        month_coords = MONTH_COORDS.get(target_date.month)
+        if month_coords:
+            pyautogui.click(month_coords)
         else:
-            current_status = f"Errore: coordinate non trovate per anno {target_date.year}"
-            print(f"Error: No coords for year {target_date.year}. Available: {list(YEAR_COORDS.keys())}")
+            current_status = f"Errore: coordinate non trovate per mese {target_date.month}"
+            print(f"Error: No coords for month {target_date.month}")
             return False
-    else:
-        print(f"Year {target_date.year} is current year. No need to select.")
-        
-    time.sleep(0.5)
+        time.sleep(0.5)
+
+        print("=== Step 9: Select Year ===")
+        current_status = "Selezione anno..."
+        if (target_date.year != datetime.date.today().year):
+            pyautogui.click(COORDS_YEAR_DROPDOWN)
+            time.sleep(0.5)
+
+            print("Scrolling Year to bottom (40 clicks)...")
+            for _ in range(40):
+                pyautogui.click(COORDS_YEAR_SCROLL_DOWN)
+                time.sleep(0.02) # Fast scroll
+
+            year_coords = YEAR_COORDS.get(target_date.year)
+            if year_coords:
+                print(f"Clicking Year {target_date.year}")
+                pyautogui.click(year_coords)
+            else:
+                current_status = f"Errore: coordinate non trovate per anno {target_date.year}"
+                print(f"Error: No coords for year {target_date.year}. Available: {list(YEAR_COORDS.keys())}")
+                return False
+        else:
+            print(f"Year {target_date.year} is current year. No need to select.")
+
+        time.sleep(0.5)
+
+        if not USE_LAYOUT_READER:
+            break
+        # Read the calendar (poll briefly while zenon redraws it)
+        reason = ""
+        for _ in range(6):
+            lx, ly, info = calendar_reader.find_date_on_screen(target_date)
+            if lx is not None:
+                layout_xy, layout_readable = (lx, ly), True
+                break
+            reason = info
+            layout_readable = layout_readable or not str(info).startswith("calendar not found")
+            time.sleep(0.25)
+        if layout_xy:
+            print(f"  [LAYOUT] Calendario letto: {target_date} -> {layout_xy} "
+                  f"(riga {info['row']}, col {info['col']}, mese/anno verificati)")
+            break
+        if not layout_readable:
+            print(f"  [LAYOUT] Calendario non riconosciuto a schermo ({reason}). Uso griglia di riserva.")
+            break
+        print(f"  [LAYOUT] Mese/anno errato: {reason}. Ripeto selezione mese/anno...")
+
+    if USE_LAYOUT_READER and layout_readable and not layout_xy:
+        current_status = f"Errore: il calendario non mostra {target_date:%m/%Y}"
+        print(f"[ERROR] Il calendario non mostra {target_date:%m/%Y} dopo 2 tentativi. Annullo questa ora.")
+        pyautogui.press('esc')
+        return False
 
     print(f"=== Step 10: Select Date ({target_date.day}) ===")
     current_status = f"Selezione giorno {target_date.day}..."
-    
+
     # Check if target date is today
-    if target_date == datetime.date.today():
+    if already_selected:
+        pass  # verified above: correct month/year and day highlighted
+    elif target_date == datetime.date.today() and not layout_xy:
         print(f"Target date {target_date} is TODAY. Skipping selection (already selected).")
+    elif layout_xy and not (USE_MANUAL_DATE_COORDS and get_date_override_coords(target_date)):
+        # Layout reader: click the cell read from the screen, then confirm it is highlighted.
+        pos = pyautogui.Point(*layout_xy)
+        selected = calendar_reader.is_date_selected(target_date)
+        for attempt in range(3):
+            if selected:
+                break
+            print(f"Clicking on date {target_date.day} at position {pos} (layout, tentativo {attempt + 1})")
+            current_status = f"Selezione data {target_date.day} via lettura calendario {pos}..."
+            pyautogui.click(pos)
+            for _ in range(4):
+                time.sleep(0.15)
+                selected = calendar_reader.is_date_selected(target_date)
+                if selected:
+                    break
+            if not selected:
+                lx, ly, _info = calendar_reader.find_date_on_screen(target_date)
+                if lx is not None:
+                    pos = pyautogui.Point(lx, ly)
+        print("=== Step 11: Verifica selezione (layout) ===")
+        if not selected:
+            current_status = f"Errore: impossibile selezionare il {target_date}"
+            print(f"[ERROR] Il giorno {target_date} non risulta evidenziato dopo 3 click. Annullo questa ora.")
+            pyautogui.press('esc')
+            return False
+        print(f"  [OK] {target_date} evidenziato correttamente nel calendario.")
     else:
         override_coords = get_date_override_coords(target_date)
-        if override_coords:
+        used_manual = False
+        if USE_MANUAL_DATE_COORDS and override_coords:
             pos = pyautogui.Point(*override_coords)
+            used_manual = True
             print(f"  [MANUALE] Coordinate manuali ATTIVE per {target_date}: {pos}. Clicco direttamente!")
             current_status = f"Selezione data {target_date.day} con coordinate manuali {pos}..."
+        elif GRID_FIRST:
+            gx, gy = get_date_grid_coords(target_date)
+            pos = pyautogui.Point(gx, gy)
+            print(f"  [GRIGLIA] Calcolo griglia calibrata per {target_date}: {pos}")
+            current_status = f"Selezione data {target_date.day} via griglia {pos}..."
         else:
             # Primary: image template matching (Wo column now excluded from search region)
             print(f"Searching for day {target_date.day} using OpenCV...")
@@ -1212,7 +1449,6 @@ def process_hourly_report(target_date, target_hour):
         try:
             os.makedirs(dbg_dir, exist_ok=True)
             shot_file = os.path.join(dbg_dir, f"calendar_before_click_{target_date.strftime('%Y%m%d')}_{target_hour:02d}.png")
-            # Capture calendar and surrounding area (x: 740..1020, y: 530..720)
             pyautogui.screenshot(shot_file, region=(740, 530, 280, 190))
         except Exception:
             pass
@@ -1221,6 +1457,36 @@ def process_hourly_report(target_date, target_hour):
         pyautogui.click(pos)
         time.sleep(0.5)
 
+        # Step 11: Color Verification with Automatic Retry (never miss the date)
+        print("=== Step 11: Color Verification ===")
+        is_selected = check_color_is_black_bg_white_text(pos.x, pos.y)
+
+        if is_selected is False:
+            print(f"  [RETRY 1] Cella non evidenziata a {pos} — riprovo il click...")
+            pyautogui.click(pos)
+            time.sleep(0.5)
+            is_selected = check_color_is_black_bg_white_text(pos.x, pos.y)
+
+        if is_selected is False and not used_manual and override_coords:
+            alt_pos = pyautogui.Point(*override_coords)
+            if (alt_pos.x, alt_pos.y) != (pos.x, pos.y):
+                print(f"  [RETRY 2] Uso coordinate salvate di fallback {alt_pos}...")
+                pos = alt_pos
+                pyautogui.click(pos)
+                time.sleep(0.5)
+                is_selected = check_color_is_black_bg_white_text(pos.x, pos.y)
+
+        if is_selected is False:
+            for dy in (2, -2):
+                nudge_pos = pyautogui.Point(pos.x, pos.y + dy)
+                print(f"  [RETRY 3] Tentativo micro-correzione a {nudge_pos}...")
+                pyautogui.click(nudge_pos)
+                time.sleep(0.45)
+                is_selected = check_color_is_black_bg_white_text(nudge_pos.x, nudge_pos.y)
+                if is_selected:
+                    pos = nudge_pos
+                    break
+
         # Screenshot debug after click to inspect highlight
         try:
             shot_after = os.path.join(dbg_dir, f"calendar_after_click_{target_date.strftime('%Y%m%d')}_{target_hour:02d}.png")
@@ -1228,10 +1494,6 @@ def process_hourly_report(target_date, target_hour):
             print(f"  [DEBUG] Screenshot calendario salvati in: debug_screenshots/")
         except Exception:
             pass
-
-        # Step 11: Color Check
-        print("=== Step 11: Color Verification ===")
-        check_color_is_black_bg_white_text(pos.x, pos.y)
 
     print("=== Step 12: Time Selection - Reset to Min ===")
     current_status = "Reset selezione orario..."
@@ -1384,7 +1646,21 @@ def process_hourly_report(target_date, target_hour):
 
             target_check = full_path if os.path.exists(full_path) else os.path.join(PATH_TO_ORI_FOLDER, filename)
             if not os.path.exists(target_check):
-                time.sleep(1.0)
+                missing_seconds = time.time() - last_change_time
+                if missing_seconds >= SAVE_MAX_IDLE_TIMEOUT:
+                    print(f"[ERROR] Timeout salvataggio: file '{filename}' mai apparso su disco dopo {int(missing_seconds)}s.")
+                    current_status = f"Timeout salvataggio: {filename} non creato"
+                    try:
+                        pyautogui.press('esc')
+                        time.sleep(0.3)
+                    except Exception:
+                        pass
+                    return False
+                current_status = f"Attesa creazione {filename}... ({int(missing_seconds)}s/{SAVE_MAX_IDLE_TIMEOUT}s)"
+                for _ in range(5):
+                    if skip_wait_event.is_set() or stop_event.is_set():
+                        break
+                    time.sleep(0.2)
                 continue
 
             try:
@@ -1445,8 +1721,8 @@ def process_hourly_report(target_date, target_hour):
                             print(f"  [Salvataggio] File size {size_mb:.1f} MB (stabile da {int(stable_seconds)}s, attesa ~{EXPECTED_FILE_SIZE_MB} MB)...")
                             last_log_time = now_ts
 
-            # Polling delay: 2.0s with responsive stop/skip checks
-            for _ in range(10):
+            # Polling delay: 1.0s with responsive stop/skip checks
+            for _ in range(5):
                 if skip_wait_event.is_set() or stop_event.is_set():
                     break
                 time.sleep(0.2)
@@ -1458,12 +1734,19 @@ def process_hourly_report(target_date, target_hour):
     # Ensure file is at target full_path
     if not os.path.exists(full_path):
         try:
-            import shutil
             alt_path = os.path.join(PATH_TO_ORI_FOLDER, filename)
             if os.path.exists(alt_path):
                 shutil.move(alt_path, full_path)
         except Exception as e:
             print(f"[WARN] Errore spostamento file da {alt_path} a {full_path}: {e}")
+
+    # Post-download content audit (verify date & hour inside the CSV)
+    if os.path.exists(full_path):
+        audit_ok, audit_reason = audit_csv_content(full_path, target_date, target_hour)
+        if not audit_ok:
+            print(f"[ERROR] Verifica contenuto fallita per '{filename}' (motivo: {audit_reason}).")
+            handle_incorrect_file(full_path)
+            return False
 
     print(f"Task Completed FOR {target_hour}:00")
     current_status = f"Report salvato per {target_hour}:00. Attesa {int(DELAY_POST_SAVE)}s..."
@@ -1605,6 +1888,58 @@ def filter_already_completed(hours_list, max_workers=16):
     return todo, done
 
 
+def _grab_watch_frame():
+    """Grayscale, 4x downscaled frame of LOAD_WATCH_REGION with our own
+    status overlay blanked out (it updates every second)."""
+    left, top, w, h = LOAD_WATCH_REGION
+    frame = np.array(pyautogui.screenshot(region=LOAD_WATCH_REGION).convert('L'), dtype=np.int16)
+    for win in gw.getWindowsWithTitle("Pannello Stato"):
+        x0, y0 = max(win.left - left, 0), max(win.top - top, 0)
+        x1, y1 = min(win.left + win.width - left, w), min(win.top + win.height - top, h)
+        if x1 > x0 and y1 > y0:
+            frame[y0:y1, x0:x1] = 0
+    return frame[::4, ::4]
+
+
+def _smart_wait_for_screen(total):
+    """Wait until the SCADA screen changed (data appeared) and then stayed
+    still for LOAD_STABLE_SECONDS, at most `total` seconds."""
+    global current_status
+    start = time.time()
+    interruptible_sleep(1.5)            # let the filter dialog close
+    baseline = _grab_watch_frame()
+    prev = baseline
+    changed = False
+    still_since = None
+    while not stop_event.is_set():
+        elapsed = time.time() - start
+        if skip_wait_event.is_set():
+            print("  [Caricamento] Attesa saltata dall'operatore.")
+            return
+        if elapsed >= total:
+            print(f"  [Caricamento] Massimo {int(total)}s raggiunto, continuo.")
+            return
+        if not wait_if_paused():
+            return
+        time.sleep(0.5)
+        frame = _grab_watch_frame()
+        if not changed and np.mean(np.abs(frame - baseline) > 25) > LOAD_CHANGED_FRACTION:
+            changed = True
+            print(f"  [Caricamento] Dati in arrivo dopo {elapsed:.1f}s...")
+        if np.mean(np.abs(frame - prev) > 25) < LOAD_STILL_FRACTION:
+            still_since = still_since or time.time()
+        else:
+            still_since = None
+        prev = frame
+        still = time.time() - still_since if still_since else 0.0
+        current_status = (f"Caricamento dati... {int(elapsed)}s"
+                          f"{' (schermo stabile ' + str(int(still)) + 's)' if changed else ''}")
+        if changed and still >= LOAD_STABLE_SECONDS and elapsed >= LOAD_MIN_SECONDS:
+            print(f"  [Caricamento] Dati caricati in {time.time() - start:.1f}s "
+                  f"(invece di {int(total)}s fissi).")
+            return
+
+
 def wait_for_data_load(max_wait=None, poll=None):
     """Chunked data-table load wait (same total budget, operator-friendly).
 
@@ -1617,6 +1952,12 @@ def wait_for_data_load(max_wait=None, poll=None):
     total = DELAY_LOAD_DATA if max_wait is None else max_wait
     step = LOAD_POLL_SECONDS if poll is None else poll
     set_phase("CARICAMENTO DATI SCADA", "run")
+    if SMART_LOAD_WAIT:
+        try:
+            _smart_wait_for_screen(total)
+            return
+        except Exception as e:
+            print(f"  [Caricamento] Rilevamento schermo non disponibile ({e}). Uso attesa fissa.")
     print(f"=== Step 14: Wait for Load ({total}s, chunks of {step}s) ===")
     waited = 0
     while waited < total:
@@ -1633,6 +1974,7 @@ def wait_for_data_load(max_wait=None, poll=None):
 
 def wait_until_wallclock(trigger, label=""):
     """Sleep until a wall-clock datetime, honouring stop/skip. Returns False if stopped."""
+    SCADA_MUTEX.release()          # never keep SCADA reserved while idle
     set_phase("ATTESA", "wait")
     while not stop_event.is_set():
         if pause_event.is_set():
@@ -1679,57 +2021,42 @@ def get_tracker_pause_resume_time(now=None):
 
 def wait_for_tracker_coexistence_if_needed(context_msg=""):
     """
-    If tracker coexistence is active and the current time is between
-    TRACKER_PAUSE_START_MINUTE and TRACKER_PAUSE_END_MINUTE (HH:25 to HH:40),
-    pauses execution until HH:40 so the tracker extraction script can run at HH:30.
-    Returns True when safe to proceed, or False if interrupted by stop_event.
+    Take the shared SCADA lock (scada_lock.py) before driving SCADA.
+    Releases it first, so between two reports any waiting program — above all
+    SCADA Tracker Sync (HH:00 / HH:30, priority) — gets SCADA.  Then waits until
+    SCADA is free and takes it.  Returns True when SCADA is ours, False if
+    stopped by the user.
     """
     global current_status
     if not TRACKER_COEXISTENCE:
         return True
 
-    now = datetime.datetime.now()
-    if not is_in_tracker_pause_window(now):
-        return True
-
-    resume_dt = get_tracker_pause_resume_time(now)
-    total_wait = (resume_dt - now).total_seconds()
-    if total_wait <= 0:
-        return True
-
+    SCADA_MUTEX.release()
+    time.sleep(0.3)                # give a waiting program the chance to take it
     context_str = f" ({context_msg})" if context_msg else ""
-    print("\n" + "=" * 65)
-    print(f"[TRACKER SYNC] Pausa coesistenza attiva ({TRACKER_PAUSE_START_MINUTE:02d} -> {TRACKER_PAUSE_END_MINUTE:02d}).")
-    print(f"               Il codice estrazione dati tracker si avvia ogni ora alle :30.")
-    print(f"               Automazione SCADA in pausa fino alle {resume_dt.strftime('%H:%M:%S')}{context_str}.")
-    print("=" * 65)
-
-    set_phase("PAUSA TRACKER", "wait", f"In pausa per codice tracker (fino alle {resume_dt.strftime('%H:%M')})")
-
+    announced = False
+    t0 = time.time()
     while not stop_event.is_set():
         if pause_event.is_set():
             if not wait_if_paused():
                 return False
-        now = datetime.datetime.now()
-        if not is_in_tracker_pause_window(now):
-            break
-        rem = (resume_dt - now).total_seconds()
-        if rem <= 0:
-            break
-        current_status = f"In pausa per codice tracker: ripresa alle {resume_dt.strftime('%H:%M')} ({int(rem)}s)"
-        interruptible_sleep(min(rem, 5.0))
-        if skip_wait_event.is_set():
-            skip_wait_event.clear()
-            print("[AVANTI] Pausa codice tracker saltata manualmente dall'operatore.")
-            break
-
-    if stop_event.is_set():
-        return False
-
-    print(f"[TRACKER SYNC] Finestra di pausa conclusa ({datetime.datetime.now().strftime('%H:%M:%S')}). Ripresa delle operazioni SCADA.")
-    set_phase("RIPRESA SCADA", "run", "Ripresa operazioni dopo pausa tracker")
-    time.sleep(1.0)
-    return True
+        if SCADA_MUTEX.acquire(f"download{context_str}", timeout=5.0,
+                               should_stop=lambda: stop_event.is_set() or pause_event.is_set()):
+            if announced:
+                print(f"[SCADA LOCK] SCADA libero dopo {int(time.time() - t0)}s. Ripresa delle operazioni SCADA.")
+                set_phase("RIPRESA SCADA", "run", "Ripresa operazioni: SCADA di nuovo libero")
+                time.sleep(1.0)
+            return True
+        owner = SCADA_MUTEX.owner_text() or "programma tracker"
+        if not announced:
+            announced = True
+            print("\n" + "=" * 65)
+            print(f"[SCADA LOCK] SCADA in uso da: {owner}{context_str}.")
+            print("             Attendo che sia libero (un solo programma alla volta su SCADA).")
+            print("=" * 65)
+            set_phase("PAUSA TRACKER", "wait", f"SCADA in uso da {owner} — in attesa")
+        current_status = f"SCADA in uso da {owner}: in attesa ({int(time.time() - t0)}s)"
+    return False
 
 
 def parse_date_string(date_str):
@@ -1821,7 +2148,7 @@ def show_time_selection_dialog():
             pass
     dialog.resizable(False, False)
 
-    DW, DH = 530, 785
+    DW, DH = 560, 660
     sw = dialog.winfo_screenwidth()
     sh = dialog.winfo_screenheight()
     dialog.geometry(f"{DW}x{DH}+{(sw - DW)//2}+{(sh - DH)//2}")
@@ -1838,9 +2165,22 @@ def show_time_selection_dialog():
         font=('Segoe UI', 13, 'bold'), fg=_C['white'], bg=_C['accent']
     ).pack(expand=True)
 
+    def _fit_dialog_height():
+        try:
+            dialog.update_idletasks()
+            req_h = min(dialog.winfo_reqheight() + 4, sh - 60)
+            cur_x = dialog.winfo_x() if dialog.winfo_x() > 0 else (sw - DW) // 2
+            cur_y = dialog.winfo_y() if dialog.winfo_y() > 0 else max(10, (sh - req_h) // 2)
+            dialog.geometry(f"{DW}x{req_h}+{cur_x}+{cur_y}")
+        except Exception:
+            pass
+
+    btn_frame = tk.Frame(dialog, bg=_C['bg'])
+    btn_frame.pack(side='bottom', fill='x', padx=20, pady=(4, 14))
+
     # ── Body ───────────────────────────────────────────────────────────────────
     body = tk.Frame(dialog, bg=_C['bg'])
-    body.pack(fill='both', expand=True, padx=20, pady=12)
+    body.pack(side='top', fill='both', expand=True, padx=20, pady=10)
 
     today = datetime.date.today()
     try:
@@ -2001,91 +2341,83 @@ def show_time_selection_dialog():
         bd=0, pady=4, padx=8, cursor='hand2'
     ).pack(side='right', expand=True, fill='x', padx=(4, 0))
 
-    # ── COORDINATE MANUALI DATA (Ctrl+Shift+S) ──────────────────────────────────
-    coord_box = tk.LabelFrame(body, text=" COORDINATE MANUALI DATA (Ctrl+Shift+S) ",
-                              font=('Segoe UI', 9, 'bold'), fg=_C['yellow'], bg=_C['bg'],
-                              bd=1, relief='solid')
-    coord_box.pack(fill='x', pady=4, ipadx=6, ipady=4)
+    # ── COORDINATE MANUALI DATA (Opzionale - in finestra separata) ─────────────
+    from tkinter import messagebox
 
-    use_manual_coords_var = tk.BooleanVar(dialog, value=True)
-    chk_manual = tk.Checkbutton(
-        coord_box, text="Usa coordinate manuali personalizzate per la data",
-        variable=use_manual_coords_var,
-        onvalue=True, offvalue=False,
-        font=('Segoe UI', 8, 'bold'), fg=_C['white'], bg=_C['bg'],
-        activebackground=_C['bg'], activeforeground=_C['green'],
-        selectcolor=_C['panel'], cursor='hand2'
+    use_manual_coords_var = tk.BooleanVar(dialog, value=False)
+    active_recording_date = start_date_entry.get_date()
+    _manual_win_ref = [None]
+    _manual_widgets = {}
+
+    adv_row = tk.Frame(body, bg=_C['bg'])
+    adv_row.pack(fill='x', pady=(6, 2))
+
+    manual_badge_var = tk.StringVar(master=dialog, value="Modalità data: Auto-Griglia Calibrata")
+    manual_badge_lbl = tk.Label(
+        adv_row, textvariable=manual_badge_var,
+        font=('Segoe UI', 8, 'italic'), fg='#94a3b8', bg=_C['bg'], anchor='e'
     )
-    chk_manual.pack(anchor='w', padx=6, pady=(2, 2))
 
-    c_top_row = tk.Frame(coord_box, bg=_C['bg'])
-    c_top_row.pack(fill='x', padx=6, pady=2)
-
-    tk.Label(c_top_row, text="Data Target:", font=('Segoe UI', 8), fg=_C['white'], bg=_C['bg']).pack(side='left', padx=(0, 4))
-    manual_date_entry = DateEntry(
-        c_top_row, width=11,
-        background=_C['accent'], foreground=_C['white'],
-        selectbackground=_C['green'], selectforeground='black',
-        normalbackground='white', normalforeground='#111111',
-        headersbackground=_C['accent'], headersforeground=_C['white'],
-        borderwidth=0, font=('Segoe UI', 9),
-        year=today.year, month=today.month, day=today.day,
-        date_pattern='dd/mm/yyyy', locale='it_IT'
-    )
-    manual_date_entry.pack(side='left', padx=(0, 8))
-
-    coord_info_var = tk.StringVar(master=dialog, value="Calcolo automatico")
-    coord_info_lbl = tk.Label(c_top_row, textvariable=coord_info_var, font=('Segoe UI', 8, 'bold'),
-                              fg=_C['yellow'], bg=_C['bg'], anchor='w')
-    coord_info_lbl.pack(side='left', fill='x', expand=True)
+    def _update_manual_badge(*args):
+        if use_manual_coords_var.get():
+            manual_badge_var.set("Modalità data: Coordinate Manuali ATTIVE")
+            manual_badge_lbl.configure(fg=_C['green'])
+        else:
+            manual_badge_var.set("Modalità data: Auto-Griglia Calibrata")
+            manual_badge_lbl.configure(fg='#94a3b8')
 
     def _refresh_manual_coord_display(*args):
         global active_recording_date
         try:
-            sel_d = manual_date_entry.get_date()
+            entry = _manual_widgets.get("date_entry")
+            sel_d = entry.get_date() if entry is not None else start_date_entry.get_date()
             active_recording_date = sel_d
-            d_str = sel_d.isoformat()
-            if d_str in DATE_COORDINATE_OVERRIDES:
-                cx, cy = DATE_COORDINATE_OVERRIDES[d_str]
-                coord_info_var.set(f"Salvate: X={cx}, Y={cy}")
-                coord_info_lbl.configure(fg=_C['green'])
-            else:
-                gx, gy = get_date_grid_coords(sel_d)
-                coord_info_var.set(f"Auto-griglia: ({gx}, {gy})")
-                coord_info_lbl.configure(fg='#aaaaaa')
+            info_var = _manual_widgets.get("info_var")
+            info_lbl = _manual_widgets.get("info_lbl")
+            if info_var is not None and info_lbl is not None:
+                d_str = sel_d.isoformat()
+                if d_str in DATE_COORDINATE_OVERRIDES:
+                    cx, cy = DATE_COORDINATE_OVERRIDES[d_str]
+                    info_var.set(f"Salvate: X={cx}, Y={cy}")
+                    info_lbl.configure(fg=_C['green'])
+                else:
+                    gx, gy = get_date_grid_coords(sel_d)
+                    info_var.set(f"Auto-griglia: ({gx}, {gy})")
+                    info_lbl.configure(fg='#aaaaaa')
         except Exception:
             pass
 
-    manual_date_entry.bind("<<DateEntrySelected>>", _refresh_manual_coord_display)
-
-    # Sync manual date entry when start_date changes
     def _sync_manual_date(*args):
+        global active_recording_date
         try:
-            manual_date_entry.set_date(start_date_entry.get_date())
+            s_d = start_date_entry.get_date()
+            active_recording_date = s_d
+            entry = _manual_widgets.get("date_entry")
+            if entry is not None:
+                entry.set_date(s_d)
             _refresh_manual_coord_display()
         except Exception:
             pass
     start_date_entry.bind("<<DateEntrySelected>>", lambda e: (_update_total(e), _sync_manual_date(e)))
 
-    c_btn_row = tk.Frame(coord_box, bg=_C['bg'])
-    c_btn_row.pack(fill='x', padx=6, pady=(2, 2))
-
-    record_status_var = tk.StringVar(master=dialog, value="Posiziona il mouse sulla data e premi Ctrl+Shift+S per registrare")
-
-    from tkinter import messagebox
-
     def _prompt_confirm_coordinate(target_d, x, y):
         """Thread-safe confirmation dialog shown on Tkinter main thread."""
+        global _confirm_dialog_active
+        if _confirm_dialog_active:
+            return
+        _confirm_dialog_active = True
         try:
             d_str = target_d.isoformat()
             d_fmt = target_d.strftime('%d/%m/%Y')
-            record_status_var.set(f"Rilevata pos. X={x}, Y={y} per {d_fmt}. Richiesta conferma...")
+            st_var = _manual_widgets.get("status_var")
+            if st_var is not None:
+                st_var.set(f"Rilevata pos. X={x}, Y={y} per {d_fmt}. Richiesta conferma...")
 
-            # Bring dialog to front
-            dialog.deiconify()
-            dialog.attributes('-topmost', True)
-            dialog.lift()
-            dialog.focus_force()
+            parent_win = _manual_win_ref[0] if (_manual_win_ref[0] and _manual_win_ref[0].winfo_exists()) else dialog
+            parent_win.deiconify()
+            parent_win.attributes('-topmost', True)
+            parent_win.lift()
+            parent_win.focus_force()
 
             ans = messagebox.askyesno(
                 title="Conferma Coordinate Data",
@@ -2095,116 +2427,213 @@ def show_time_selection_dialog():
                     f"  • Coordinata X: {x} px\n"
                     f"  • Coordinata Y: {y} px\n\n"
                     f"Vuoi confermare e salvare queste coordinate per questa data?\n\n"
-                    f"(Verranno salvate in date_coordinates.json e utilizzate per questo giorno)"
+                    f"(Verranno salvate in date_coordinates.json)"
                 ),
-                parent=dialog
+                parent=parent_win
             )
-            dialog.attributes('-topmost', False)
+            parent_win.attributes('-topmost', False)
 
             if ans:
                 save_coordinate_override(d_str, (x, y))
-                record_status_var.set(f"✓ Coordinate CONFERMATE: X={x}, Y={y} salvate per {d_fmt}!")
+                if st_var is not None:
+                    st_var.set(f"✓ Coordinate CONFERMATE: X={x}, Y={y} salvate per {d_fmt}!")
                 _refresh_manual_coord_display()
             else:
-                record_status_var.set(f"Annullato dall'utente. Coordinate NON salvate per {d_fmt}.")
+                if st_var is not None:
+                    st_var.set(f"Annullato dall'utente. Coordinate NON salvate per {d_fmt}.")
                 _refresh_manual_coord_display()
         except Exception as ex:
-            record_status_var.set(f"Errore conferma: {ex}")
+            st_var = _manual_widgets.get("status_var")
+            if st_var is not None:
+                st_var.set(f"Errore conferma: {ex}")
+        finally:
+            _confirm_dialog_active = False
 
     def _threadsafe_gui_callback(target_d, x, y):
+        global _confirm_dialog_active
+        if _confirm_dialog_active:
+            return
         dialog.after(0, lambda: _prompt_confirm_coordinate(target_d, x, y))
 
-    global recording_gui_callback, active_recording_date
+    global recording_gui_callback
     recording_gui_callback = _threadsafe_gui_callback
-    active_recording_date = manual_date_entry.get_date()
 
-    def _record_button_click():
-        global active_recording_date
-        active_recording_date = manual_date_entry.get_date()
-        record_status_var.set(f"In ascolto... Posiziona il mouse sulla data nello SCADA e premi Ctrl+Shift+S")
+    def _open_manual_coords_window():
+        if _manual_win_ref[0] and _manual_win_ref[0].winfo_exists():
+            _manual_win_ref[0].deiconify()
+            _manual_win_ref[0].lift()
+            _manual_win_ref[0].focus_force()
+            return
 
-    def _start_countdown_capture():
-        global active_recording_date
-        active_recording_date = manual_date_entry.get_date()
-        sel_d = manual_date_entry.get_date()
-        
-        def _step(remaining):
-            if remaining > 0:
-                record_status_var.set(f"⏱️ Posiziona il mouse sulla data nello SCADA... {remaining}s")
-                countdown_btn.configure(text=f"Cattura tra {remaining}s...", bg='#ffaa00')
-                dialog.after(1000, lambda: _step(remaining - 1))
-            else:
-                countdown_btn.configure(text="⏱️ Cattura (3s)", bg=_C['panel'])
-                mx, my = pyautogui.position()
-                try:
-                    import winsound
-                    winsound.MessageBeep(winsound.MB_OK)
-                except Exception:
-                    pass
-                _prompt_confirm_coordinate(sel_d, mx, my)
-                
-        _step(3)
+        mwin = tk.Toplevel(dialog)
+        _manual_win_ref[0] = mwin
+        mwin.title("Coordinate Manuali Data (Avanzate)")
+        mwin.resizable(False, False)
+        MW, MH = 490, 225
+        mwin.geometry(f"{MW}x{MH}+{dialog.winfo_x() + 20}+{dialog.winfo_y() + 120}")
+        mwin.configure(bg=_C['bg'])
+        mwin.transient(dialog)
 
-    def _delete_manual_coord():
-        try:
+        coord_box = tk.LabelFrame(
+            mwin, text=" COORDINATE MANUALI DATA (Ctrl+Shift+S) ",
+            font=('Segoe UI', 9, 'bold'), fg=_C['yellow'], bg=_C['bg'],
+            bd=1, relief='solid'
+        )
+        coord_box.pack(fill='both', expand=True, padx=12, pady=10, ipadx=6, ipady=4)
+
+        chk_manual = tk.Checkbutton(
+            coord_box, text="Usa coordinate manuali personalizzate per la data",
+            variable=use_manual_coords_var,
+            onvalue=True, offvalue=False,
+            command=_update_manual_badge,
+            font=('Segoe UI', 8, 'bold'), fg=_C['white'], bg=_C['bg'],
+            activebackground=_C['bg'], activeforeground=_C['green'],
+            selectcolor=_C['panel'], cursor='hand2'
+        )
+        chk_manual.pack(anchor='w', padx=6, pady=(4, 4))
+
+        c_top_row = tk.Frame(coord_box, bg=_C['bg'])
+        c_top_row.pack(fill='x', padx=6, pady=3)
+
+        tk.Label(c_top_row, text="Data Target:", font=('Segoe UI', 8), fg=_C['white'], bg=_C['bg']).pack(side='left', padx=(0, 4))
+        cur_target = active_recording_date or start_date_entry.get_date()
+        manual_date_entry = DateEntry(
+            c_top_row, width=11,
+            background=_C['accent'], foreground=_C['white'],
+            selectbackground=_C['green'], selectforeground='black',
+            normalbackground='white', normalforeground='#111111',
+            headersbackground=_C['accent'], headersforeground=_C['white'],
+            borderwidth=0, font=('Segoe UI', 9),
+            year=cur_target.year, month=cur_target.month, day=cur_target.day,
+            date_pattern='dd/mm/yyyy', locale='it_IT'
+        )
+        manual_date_entry.pack(side='left', padx=(0, 8))
+
+        coord_info_var = tk.StringVar(master=mwin, value="Calcolo automatico")
+        coord_info_lbl = tk.Label(c_top_row, textvariable=coord_info_var, font=('Segoe UI', 8, 'bold'),
+                                  fg=_C['yellow'], bg=_C['bg'], anchor='w')
+        coord_info_lbl.pack(side='left', fill='x', expand=True)
+
+        record_status_var = tk.StringVar(master=mwin, value="Posiziona il mouse sulla data e premi Ctrl+Shift+S per registrare")
+
+        _manual_widgets["date_entry"] = manual_date_entry
+        _manual_widgets["info_var"] = coord_info_var
+        _manual_widgets["info_lbl"] = coord_info_lbl
+        _manual_widgets["status_var"] = record_status_var
+
+        manual_date_entry.bind("<<DateEntrySelected>>", _refresh_manual_coord_display)
+
+        c_btn_row = tk.Frame(coord_box, bg=_C['bg'])
+        c_btn_row.pack(fill='x', padx=6, pady=(4, 4))
+
+        def _record_button_click():
+            global active_recording_date
+            active_recording_date = manual_date_entry.get_date()
+            record_status_var.set("In ascolto... Posiziona il mouse sulla data nello SCADA e premi Ctrl+Shift+S")
+
+        def _start_countdown_capture():
+            global active_recording_date
             sel_d = manual_date_entry.get_date()
-            d_str = sel_d.isoformat()
-            delete_coordinate_override(d_str)
-            record_status_var.set(f"Coordinata rimossa per {sel_d.strftime('%d/%m/%Y')}.")
-            _refresh_manual_coord_display()
-        except Exception as ex:
-            record_status_var.set(f"Errore rimozione: {ex}")
+            active_recording_date = sel_d
+
+            def _step(remaining):
+                if not mwin.winfo_exists():
+                    return
+                if remaining > 0:
+                    record_status_var.set(f"⏱️ Posiziona il mouse sulla data nello SCADA... {remaining}s")
+                    countdown_btn.configure(text=f"Cattura tra {remaining}s...", bg='#ffaa00')
+                    mwin.after(1000, lambda: _step(remaining - 1))
+                else:
+                    countdown_btn.configure(text="⏱️ Cattura (3s)", bg=_C['panel'])
+                    mx, my = pyautogui.position()
+                    try:
+                        import winsound
+                        winsound.MessageBeep(winsound.MB_OK)
+                    except Exception:
+                        pass
+                    _prompt_confirm_coordinate(sel_d, mx, my)
+
+            _step(3)
+
+        def _delete_manual_coord():
+            try:
+                sel_d = manual_date_entry.get_date()
+                delete_coordinate_override(sel_d.isoformat())
+                record_status_var.set(f"Coordinata rimossa per {sel_d.strftime('%d/%m/%Y')}.")
+                _refresh_manual_coord_display()
+            except Exception as ex:
+                record_status_var.set(f"Errore rimozione: {ex}")
+
+        tk.Button(
+            c_btn_row, text="📍 Registra (Ctrl+Shift+S)",
+            command=_record_button_click,
+            font=('Segoe UI', 8, 'bold'), fg=_C['white'], bg=_C['accent'],
+            activebackground=_C['green'], activeforeground='black',
+            bd=0, pady=4, padx=7, cursor='hand2'
+        ).pack(side='left', padx=(0, 4))
+
+        countdown_btn = tk.Button(
+            c_btn_row, text="⏱️ Cattura (3s)",
+            command=_start_countdown_capture,
+            font=('Segoe UI', 8, 'bold'), fg=_C['yellow'], bg=_C['panel'],
+            activebackground=_C['green'], activeforeground='black',
+            bd=0, pady=4, padx=7, cursor='hand2'
+        )
+        countdown_btn.pack(side='left', padx=(0, 4))
+
+        tk.Button(
+            c_btn_row, text="Elimina",
+            command=_delete_manual_coord,
+            font=('Segoe UI', 8), fg='#ff8888', bg=_C['panel'],
+            activebackground='#ef233c', activeforeground=_C['white'],
+            bd=0, pady=4, padx=7, cursor='hand2'
+        ).pack(side='left')
+
+        mouse_tracker_lbl = tk.Label(c_btn_row, text="Mouse: (-, -)", font=('Segoe UI', 8),
+                                     fg='#88ccee', bg=_C['bg'], anchor='e')
+        mouse_tracker_lbl.pack(side='right', padx=4)
+
+        def _update_live_mouse_pos():
+            if not mwin.winfo_exists():
+                return
+            try:
+                mx, my = pyautogui.position()
+                mouse_tracker_lbl.configure(text=f"Mouse: ({mx}, {my})")
+            except Exception:
+                pass
+            mwin.after(200, _update_live_mouse_pos)
+
+        mwin.after(200, _update_live_mouse_pos)
+
+        mwin.bind('<Control-Shift-s>', lambda e: _prompt_confirm_coordinate(manual_date_entry.get_date(), pyautogui.position().x, pyautogui.position().y))
+        mwin.bind('<Control-Alt-s>', lambda e: _prompt_confirm_coordinate(manual_date_entry.get_date(), pyautogui.position().x, pyautogui.position().y))
+
+        tk.Label(coord_box, textvariable=record_status_var, font=('Segoe UI', 8, 'italic'),
+                 fg='#88ccee', bg=_C['bg'], anchor='w').pack(fill='x', padx=6, pady=(2, 4))
+
+        def _close_manual_win():
+            _manual_widgets.clear()
+            _manual_win_ref[0] = None
+            mwin.destroy()
+
+        mwin.protocol("WM_DELETE_WINDOW", _close_manual_win)
+        tk.Button(
+            coord_box, text="Chiudi", command=_close_manual_win,
+            font=('Segoe UI', 8, 'bold'), fg=_C['white'], bg=_C['panel'],
+            activebackground=_C['accent'], bd=0, pady=4, padx=14, cursor='hand2'
+        ).pack(anchor='e', padx=6, pady=(2, 2))
+
+        _refresh_manual_coord_display()
 
     tk.Button(
-        c_btn_row, text="📍 Registra (Ctrl+Shift+S)",
-        command=_record_button_click,
-        font=('Segoe UI', 8, 'bold'), fg=_C['white'], bg=_C['accent'],
-        activebackground=_C['green'], activeforeground='black',
-        bd=0, pady=3, padx=6, cursor='hand2'
-    ).pack(side='left', padx=(0, 4))
-
-    countdown_btn = tk.Button(
-        c_btn_row, text="⏱️ Cattura (3s)",
-        command=_start_countdown_capture,
+        adv_row, text="📍 Coordinate Manuali...",
+        command=_open_manual_coords_window,
         font=('Segoe UI', 8, 'bold'), fg=_C['yellow'], bg=_C['panel'],
-        activebackground=_C['green'], activeforeground='black',
-        bd=0, pady=3, padx=6, cursor='hand2'
-    )
-    countdown_btn.pack(side='left', padx=(0, 4))
-
-    tk.Button(
-        c_btn_row, text="Elimina",
-        command=_delete_manual_coord,
-        font=('Segoe UI', 8), fg='#ff8888', bg=_C['panel'],
-        activebackground='#ef233c', activeforeground=_C['white'],
-        bd=0, pady=3, padx=6, cursor='hand2'
+        activebackground=_C['accent'], activeforeground=_C['white'],
+        bd=0, pady=4, padx=10, cursor='hand2'
     ).pack(side='left')
-
-    # Real-time cursor tracker label
-    mouse_tracker_lbl = tk.Label(c_btn_row, text="Mouse: (-, -)", font=('Segoe UI', 8),
-                                 fg='#88ccee', bg=_C['bg'], anchor='e')
-    mouse_tracker_lbl.pack(side='right', padx=4)
-
-    def _update_live_mouse_pos():
-        try:
-            mx, my = pyautogui.position()
-            mouse_tracker_lbl.configure(text=f"Mouse: ({mx}, {my})")
-        except Exception:
-            pass
-        dialog.after(200, _update_live_mouse_pos)
-
-    dialog.after(300, _update_live_mouse_pos)
-
-    # Local hotkey bindings inside Tkinter dialog
-    dialog.bind('<Control-Shift-s>', lambda e: _prompt_confirm_coordinate(manual_date_entry.get_date(), pyautogui.position().x, pyautogui.position().y))
-    dialog.bind('<Control-Shift-S>', lambda e: _prompt_confirm_coordinate(manual_date_entry.get_date(), pyautogui.position().x, pyautogui.position().y))
-    dialog.bind('<Control-Alt-s>', lambda e: _prompt_confirm_coordinate(manual_date_entry.get_date(), pyautogui.position().x, pyautogui.position().y))
-    dialog.bind('<Control-Alt-S>', lambda e: _prompt_confirm_coordinate(manual_date_entry.get_date(), pyautogui.position().x, pyautogui.position().y))
-
-    tk.Label(coord_box, textvariable=record_status_var, font=('Segoe UI', 8, 'italic'),
-             fg='#88ccee', bg=_C['bg'], anchor='w').pack(fill='x', padx=6, pady=(1, 3))
-
-    _refresh_manual_coord_display()
+    manual_badge_lbl.pack(side='right', fill='x', expand=True, padx=(8, 0))
+    _update_manual_badge()
 
     # Continuous mode checkbox
     continuous_var = tk.BooleanVar(dialog, value=True)
@@ -2239,7 +2668,7 @@ def show_time_selection_dialog():
     summary_frame.pack(fill='x', pady=(6, 0))
     total_lbl = tk.Label(
         summary_frame, text="", font=('Segoe UI', 9, 'bold'),
-        fg='#88ccee', bg='#0d2137', justify='left', anchor='w'
+        fg='#88ccee', bg='#0d2137', justify='left', anchor='w', wraplength=500
     )
     total_lbl.pack(padx=10, pady=8)
 
@@ -2298,13 +2727,14 @@ def show_time_selection_dialog():
         except Exception as e:
             total_lbl.configure(text="[WARN] Intervallo non valido")
             error_var.set(str(e))
+        _fit_dialog_height()
 
     start_date_entry.bind("<<DateEntrySelected>>", _update_total)
     end_date_entry.bind("<<DateEntrySelected>>", _update_total)
     _update_total()
 
     def on_ok():
-        global recording_gui_callback
+        global recording_gui_callback, USE_MANUAL_DATE_COORDS
         recording_gui_callback = None
         try:
             s_d = start_date_entry.get_date()
@@ -2312,12 +2742,15 @@ def show_time_selection_dialog():
             s_h = start_hour_var.get()
             e_h = end_hour_var.get()
             generate_target_hours(s_d, s_h, e_d, e_h)
+            USE_MANUAL_DATE_COORDS = bool(use_manual_coords_var.get())
             result[0] = s_d
             result[1] = s_h
             result[2] = e_d
             result[3] = e_h
             result[4] = continuous_var.get()
             result[5] = tracker_sync_var.get()
+            if _manual_win_ref[0] and _manual_win_ref[0].winfo_exists():
+                _manual_win_ref[0].destroy()
             try:
                 dialog.quit()
                 dialog.destroy()
@@ -2330,13 +2763,20 @@ def show_time_selection_dialog():
         global recording_gui_callback
         recording_gui_callback = None
         try:
+            if _manual_win_ref[0] and _manual_win_ref[0].winfo_exists():
+                _manual_win_ref[0].destroy()
             dialog.quit()
             dialog.destroy()
         except Exception:
             pass
 
-    btn_frame = tk.Frame(dialog, bg=_C['bg'])
-    btn_frame.pack(fill='x', padx=20, pady=(4, 16))
+    tk.Button(
+        btn_frame, text="Annulla",
+        command=on_cancel,
+        font=('Segoe UI', 10), fg='#cccccc', bg=_C['panel'],
+        activebackground='#2a2a4a', activeforeground=_C['white'],
+        bd=0, pady=10, padx=18, cursor='hand2', relief='flat'
+    ).pack(side='left', padx=(0, 8))
 
     tk.Button(
         btn_frame, text="▶   Avvia Estrazione Report",
@@ -2344,15 +2784,11 @@ def show_time_selection_dialog():
         font=('Segoe UI', 11, 'bold'), fg='black', bg=_C['green'],
         activebackground='#00ffcc', activeforeground='black',
         bd=0, pady=10, cursor='hand2', relief='flat'
-    ).pack(fill='x', pady=(0, 6))
+    ).pack(side='left', fill='x', expand=True)
 
-    tk.Button(
-        btn_frame, text="Annulla",
-        command=on_cancel,
-        font=('Segoe UI', 10), fg='#aaaaaa', bg=_C['panel'],
-        activebackground='#2a2a4a', activeforeground=_C['white'],
-        bd=0, pady=6, cursor='hand2', relief='flat'
-    ).pack(fill='x')
+    dialog.bind('<Return>', lambda e: on_ok())
+    _fit_dialog_height()
+    dialog.geometry(f"{DW}x{min(dialog.winfo_reqheight() + 4, sh - 60)}+{(sw - DW)//2}+{max(10, (sh - min(dialog.winfo_reqheight() + 4, sh - 60))//2)}")
 
     dialog.mainloop()
     return result[0], result[1], result[2], result[3], result[4], result[5]
@@ -2411,6 +2847,7 @@ HH:25 e HH:40 per consentire l'estrazione dati del codice tracker alle HH:30.
 if __name__ == "__main__":
     pyautogui.FAILSAFE = False
     load_coordinate_overrides()
+    load_button_coordinates()
     args = parse_cli_args()
 
     if getattr(args, "manual_coords", None):
@@ -2419,6 +2856,7 @@ if __name__ == "__main__":
             mc_date = mc_part[0].strip()
             mc_xy = [int(v.strip()) for v in mc_part[1].split(",")]
             save_coordinate_override(mc_date, (mc_xy[0], mc_xy[1]))
+            USE_MANUAL_DATE_COORDS = True
             print(f"[Config] Coordinata manuale da CLI salvata per {mc_date}: ({mc_xy[0]}, {mc_xy[1]})")
         except Exception as mc_ex:
             print(f"[Config] Errore formato --manual-coords: {mc_ex}")
@@ -2614,6 +3052,7 @@ if __name__ == "__main__":
     # Process only due (already-completed) hours in specified range,
     # minus files already valid on disk (v1.2 pre-filter).
     success_count = 0
+    failed_hours = []
     range_completed_cleanly = True
     range_start_ts = time.perf_counter()
     if due_todo:
@@ -2646,7 +3085,17 @@ if __name__ == "__main__":
 
             perform_scada_prep()
             hour_start_ts = time.perf_counter()
-            if process_hourly_report(target_date, target_hour):
+            ok = process_hourly_report(target_date, target_hour)
+            if not ok and not stop_event.is_set():
+                print(f"[RETRY] Nuovo tentativo automatico per {target_date} {target_hour:02d}:00 dopo reset interfaccia...")
+                set_phase(f"RETRY {idx + 1}/{len(due_todo)}", "wait", f"Retry {target_date} ore {target_hour:02d}:00...")
+                perform_reset()
+                time.sleep(2.0)
+                if ensure_scada_window_active():
+                    perform_scada_prep()
+                    ok = process_hourly_report(target_date, target_hour)
+
+            if ok:
                 success_count += 1
                 hour_elapsed = time.perf_counter() - hour_start_ts
                 print(f"[Tempo] Ora {target_date} {target_hour:02d}:00 completata in {hour_elapsed/60:.1f} min.")
@@ -2659,8 +3108,13 @@ if __name__ == "__main__":
                 set_phase("ERRORE DOWNLOAD", "error", f"Errore report {target_date} {target_hour:02d}:00")
                 print(f"Errore durante il download del report {target_date} {target_hour:02d}:00 "
                       f"(dopo {hour_elapsed/60:.1f} min)")
-                range_completed_cleanly = False
-                break
+                failed_hours.append((target_date, target_hour))
+                if stop_event.is_set():
+                    range_completed_cleanly = False
+                    break
+                print("[CONTINUA] Salto l'ora fallita e proseguo con le ore successive...")
+                perform_reset()
+                time.sleep(2.0)
 
         range_elapsed = time.perf_counter() - range_start_ts
         print(f"\nDownload intervallo completato: {success_count}/{len(due_todo)} report elaborati "
@@ -2678,20 +3132,15 @@ if __name__ == "__main__":
         set_phase("AVVIO CONTINUA", "run", "Avvio automazione oraria continua")
 
         # Determine the next hour to download after the range phase.
-        # Note: due_hours includes pre-existing files (already done); due_todo
-        # is the subset actually processed above, so resume indexes into due_todo.
         if hours_to_process:
-            if due_hours and range_completed_cleanly and success_count >= len(due_todo):
-                # Range fully done (downloaded + pre-existing) → hour after last due.
+            if failed_hours:
+                next_needed_dt = target_to_datetime(*failed_hours[0])
+                print(f"[Continua] Riprendo dalla prima ora non completata: {next_needed_dt.strftime('%d/%m/%Y %H:00')}")
+            elif due_hours and range_completed_cleanly:
                 next_needed_dt = max(target_to_datetime(d, h) for d, h in due_hours) + datetime.timedelta(hours=1)
-            elif due_todo and success_count < len(due_todo):
-                # Range interrupted/failed → resume from the first non-completed todo hour.
-                next_needed_dt = target_to_datetime(*due_todo[success_count])
-                print(f"[Continua] Riprendo dall'ora interrotta: {next_needed_dt.strftime('%d/%m/%Y %H:00')}")
             elif due_hours:
                 next_needed_dt = max(target_to_datetime(d, h) for d, h in due_hours) + datetime.timedelta(hours=1)
             else:
-                # All requested hours were future → wait for the first requested one.
                 next_needed_dt = min(target_to_datetime(d, h) for d, h in future_hours)
                 print(f"[Continua] Prima ora richiesta futura: {next_needed_dt.strftime('%d/%m/%Y %H:00')} "
                       f"(disponibile dal {get_trigger_time_for_target(next_needed_dt).strftime('%d/%m/%Y %H:%M')})")

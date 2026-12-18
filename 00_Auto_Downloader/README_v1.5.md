@@ -6,6 +6,30 @@ Software Python / Executable Windows per l'estrazione automatizzata dei report o
 
 ---
 
+## 📖 Lettura del Calendario a Schermo (`calendar_reader.py`)
+
+zenon disegna il calendario da sé (nessun controllo Windows/UI Automation da interrogare), quindi il programma **legge il layout dallo schermo** a ogni selezione invece di usare coordinate fisse:
+
+- barra blu `Wo Mo Di Mi Do Fr Sa So` → centri esatti delle colonne
+- numeri di settimana blu nella colonna `Wo` → centri esatti delle righe
+- giorni neri = mese corrente, grigi = altri mesi, riquadro nero = selezionato
+
+Da questo trova il giorno 1, **verifica che mese/anno mostrati siano corretti** (numero di giorni + giorno della settimana dell'1), clicca la cella giusta e **conferma che sia evidenziata**. Se il mese è sbagliato ripete la selezione mese/anno; se la data non risulta selezionata annulla l'ora (nessun download errato) e il ciclo esegue il retry automatico. Se il calendario non viene riconosciuto affatto, usa la griglia fissa come prima.
+
+Non serve più calibrare le coordinate dei giorni (le coordinate manuali restano disponibili e hanno priorità se attivate). Per disattivare: `USE_LAYOUT_READER = False`.
+
+Verifica senza click (con il calendario aperto): `python calendar_reader.py 2026-11-27` → stampa la griglia letta e salva `calendar_reader_check.png`.
+
+---
+
+## ⚡ Velocità
+
+- **Attesa caricamento dati intelligente**: invece di 90 s fissi, il programma osserva l'area principale SCADA e prosegue quando i dati sono comparsi e lo schermo è fermo da 5 s (minimo 5 s, massimo `DELAY_LOAD_DATA`). Il pannello di stato e piccole icone lampeggianti vengono ignorati. Disattivabile con `SMART_LOAD_WAIT = False`; soglie in `LOAD_*`.
+- **Fine salvataggio**: file ≥ 480 MB, fermo da 3 s e non più bloccato da SCADA (prima 15 s); pausa dopo il salvataggio 2 s (prima 7 s).
+- **Data già selezionata**: se il calendario mostra già il giorno giusto evidenziato (ore consecutive dello stesso giorno), i passi mese/anno/giorno vengono saltati.
+
+---
+
 ## 🔍 Analisi e Risoluzione del Layout Griglia Calendario
 
 ### Struttura reale del calendario SCADA (Misurata direttamente dagli screenshot live):
@@ -71,6 +95,21 @@ Coordinate esatte dei centri cella per **Novembre 2026**:
 - Parametro CLI per impostare manualmente coordinate:
   `--manual-coords YYYY-MM-DD=X,Y` (es. `--manual-coords 2026-11-18=845,616`)
 
+### 5. Tool Interattivo di Calibrazione Dedicato (`calibrate_scada.py`)
+È disponibile uno script interattivo guidato per calibrare comodamente giorni e pulsanti senza dover avviare l'intero ciclo SCADA:
+```bash
+# Avvio con menu interattivo:
+python calibrate_scada.py
+
+# Scorciatoie dirette:
+python calibrate_scada.py --days      # Calibra tutti i giorni del mese o un intervallo
+python calibrate_scada.py --buttons   # Calibra tutti i pulsanti dell'interfaccia SCADA
+python calibrate_scada.py --analyze   # Esegue la regressione lineare e ottimizza la formula della griglia
+```
+- Mostra un banner HUD compatto in primo piano mentre l'utente posiziona il cursore sopra la casella o pulsante.
+- Premendo **`SPAZIO`** o **`INVIO`** (o `C` per timer 3s) la coordinata viene registrata e confrontata con la formula teorica.
+- I pulsanti calibrati vengono salvati in `button_coordinates.json`, che `scada_automation_v1.5.py` carica automaticamente all'avvio.
+
 ---
 
 ## ⌨️ Tasti Rapidi Globali (Hotkey)
@@ -81,6 +120,7 @@ Coordinate esatte dei centri cella per **Novembre 2026**:
 | **`Ctrl+Shift+S`** | **Registra Coordinate Data** | Rileva le coordinate del mouse e apre la finestra di conferma |
 | **`Ctrl+Alt+S`** | **Registra Coordinate (Alt)** | Alternativa a Ctrl+Shift+S per la cattura |
 | **`Ctrl+Alt+Q`** | **Arresto Completo** | Interrompe ed esce definitivamente dall'automazione |
+| **`Ctrl+Alt+O`** | **Porta in Primo Piano** | Riporta il pannello di stato overlay in primo piano in alto a sinistra |
 
 ---
 
