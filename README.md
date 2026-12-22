@@ -25,10 +25,7 @@ La suite può essere avviata in due modalità:
 ├── GUIDA_UTENTE.html                # Manuale utente interattivo completo in HTML
 ├── YYYY.MM.DD - Report Tracker.docx # Template ufficiale per generazione report Word
 ├── README.md                        # Documentazione principale del progetto
-│
-├── 00_Auto_Downloader/              # Motore di acquisizione automatica da SCADA Xenon
-│   ├── scada_automation_gui.py      # Interfaccia grafica di download automatico
-│   └── scada_automation.py          # Script e schedulatori di scraping
+│                                    # (Auto Downloader: ..\19 - SCADA Tracker Data Downloader, repo separato)
 │
 ├── assets/                          # Risorse grafiche e branding ufficiale
 │   ├── tracker_suite_logo.ico       # Icona multi-risoluzione per finestre e taskbar
@@ -58,7 +55,7 @@ La suite può essere avviata in due modalità:
 ## ⚡ Pipeline di Elaborazione Dati
 
 ```
-Client SCADA Xenon -> 00_Auto_Downloader -> 01_Original_files (24 file orari grezzi)
+Client SCADA Xenon -> 19 - SCADA Tracker Data Downloader -> 01_Original_files (24 file orari grezzi)
        │
        ▼
  [FASE 1: ESTRAZIONE] ───────────────> Buffer I/O 16MB -> 02_DownSampled_Files (1-min)
